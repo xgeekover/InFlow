@@ -40,7 +40,12 @@ export async function startControlPlane(dir = mkdtempSync(join(tmpdir(), 'wb-'))
     },
   });
   await plane.start();
-  const invoke = <K extends Exclude<RequestName, 'secret.save' | 'secret.status' | 'report.export' | 'plugin.install' | 'files.choose'>>(
+  const invoke = <
+    K extends Exclude<
+      RequestName,
+      'secret.save' | 'secret.status' | 'report.export' | 'plugin.install' | 'files.choose'
+    >,
+  >(
     name: K,
     input: RequestInput<K>,
   ): Promise<Responses[K]> =>

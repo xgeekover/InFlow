@@ -6,13 +6,7 @@ import type { SecretVault } from './secret-vault.ts';
 
 type Input<K extends RequestName> = import('zod').output<(typeof REQUESTS)[K]>;
 type Local = {
-  [K in
-    | 'secret.save'
-    | 'secret.remove'
-    | 'secret.status'
-    | 'report.export'
-    | 'plugin.install'
-    | 'files.choose']: (
+  [K in 'secret.save' | 'secret.remove' | 'secret.status' | 'report.export' | 'plugin.install' | 'files.choose']: (
     input: Input<K>,
   ) => Promise<Responses[K]> | Responses[K];
 };

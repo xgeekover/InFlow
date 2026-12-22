@@ -1,6 +1,7 @@
+import { metricLabel, metricValue } from '../../shared/metric-names.ts';
 import { bindings, channelStats, clip, clock, stamp, text } from './stats.ts';
 import { WORDS } from './words.ts';
-import type { ReportData } from './writer.ts';
+import type { Curve, ReportData } from './writer.ts';
 
 const MAP: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => MAP[c]!);
@@ -16,12 +17,12 @@ h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:36px 0 10px;padding-to
 .status{font-weight:600;font-size:16px}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:5px 10px 5px 0;border-bottom:1px solid var(--line)}th{color:var(--soft);font-weight:500;font-size:12px;white-space:nowrap}
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}code,pre{font:12px/1.5 ui-monospace,Consolas,Menlo,monospace}pre{margin:4px 0;padding:8px;background:var(--panel);white-space:pre-wrap;max-height:320px;overflow:auto}
 .facts{display:flex;flex-wrap:wrap;gap:12px 40px;margin:16px 0}.facts dt{font-size:12px;color:var(--soft)}.facts dd{margin:0;font-weight:500}
-.first{border:1px solid var(--bad);padding:10px 14px;margin:16px 0}details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:6px 0;display:flex;gap:12px}summary>:nth-child(3){flex:1}details>div{padding:4px 0 12px 20px}.bar{display:inline-block;height:8px;background:var(--accent);min-width:1px}
+.first{border:1px solid var(--bad);padding:10px 14px;margin:16px 0}details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:6px 0;display:flex;gap:12px}summary>:nth-child(3){flex:1}details>div{padding:4px 0 12px 20px}figure{margin:0}figcaption{font-size:12px;color:var(--soft);display:flex;justify-content:space-between}.charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:20px 28px}svg{width:100%;height:96px;display:block;background:var(--panel)}.bar{display:inline-block;height:8px;background:var(--accent);min-width:1px}
 `;
 
 /** One file that opens anywhere: no script, no links, nothing loaded from outside. */
 export function renderHtml(data: ReportData): string {
-  const { run, snapshot, steps, messages, flows, language } = data;
+  const { run, snapshot, steps, messages, flows, language, started } = data;
   const w = WORDS[language];
   const s = run.summary;
   const status = (x: keyof typeof w.statuses) =>
@@ -36,6 +37,24 @@ export function renderHtml(data: ReportData): string {
     shown < total ? `<p class="soft">${esc(w.cut(shown, total))}</p>` : '';
   const failed = steps.items.filter((x) => x.status === 'failed');
   const slowest = Math.max(1, ...flows.map((f) => f.durationMs));
+
+  const figures = (r: typeof run) => {
+    const items = Object.entries(r.summary?.metrics ?? {});
+    return items.length === 0
+      ? ''
+      : `<dl class="facts">${items.map(([k, v]) => fact(metricLabel(k, language), esc(metricValue(k, v)))).join('')}</dl>`;
+  };
+  const chart = ({ metric, points }: Curve, of: string) => {
+    const top = Math.max(...points.map(([, v]) => v), 1e-9);
+    const [from, to] = [points[0]![0], points.at(-1)![0]];
+    const line = points
+      .map(
+        ([ts, v]) => `${(((ts - from) / Math.max(1, to - from)) * 600).toFixed(1)},${(94 - (v / top) * 88).toFixed(1)}`,
+      )
+      .join(' ');
+    const title = `${of} · ${metricLabel(metric, language)}`;
+    return `<figure><figcaption><span>${esc(title)}</span><span>${esc(w.slowest)} ${esc(metricValue(metric, top))}</span></figcaption><svg viewBox="0 0 600 96" preserveAspectRatio="none" role="img" aria-label="${esc(title)}"><polyline points="${line}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg></figure>`;
+  };
 
   const step = (
     x: (typeof steps.items)[number],
@@ -58,7 +77,7 @@ ${
 ${x.data === null || x.data === undefined ? '' : `<pre>${esc(clip(typeof x.data === 'string' ? x.data : JSON.stringify(x.data, null, 2), 4000))}</pre>`}</div></details>`;
 
   return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${esc(run.scenarioName)} · ${esc(w.title)}</title><style>${CSS}</style></head><body>
-<h1>${esc(run.scenarioName)}</h1><p class="soft">${esc(w.title)} · FlowCraft</p>
+<h1>${esc(run.scenarioName)}</h1><p class="soft">${esc(w.kinds[run.kind])} · ${esc(w.title)} · FlowCraft</p>
 <p class="status">${status(run.status)}</p>
 <dl class="facts">${fact(w.environment, esc(run.environmentName))}${fact(w.mode, esc(run.mode[0]!.toUpperCase() + run.mode.slice(1)))}${fact(w.started, esc(stamp(run.startedAt, language)))}${run.finishedAt ? fact(w.duration, `${ms(run.finishedAt - run.startedAt)} ms`) : ''}</dl>
 ${s?.firstError ? `<div class="first"><b class="bad">${esc(w.firstError)}</b><div>${esc(s.firstError)}</div></div>` : ''}
@@ -87,6 +106,13 @@ ${
       )
     : ''
 }
+${figures(run)}
+${
+  started.length
+    ? `<h2>${esc(w.children)}</h2>${started.map((r) => `<h3>${esc(r.scenarioName)} <span class="soft">${esc(w.kinds[r.kind])}</span> ${status(r.status)}</h3>${figures(r)}`).join('')}`
+    : ''
+}
+${data.curves.length ? `<h2>${esc(w.curves)}</h2><div class="charts">${data.curves.map((c) => chart(c, c.of || w.app)).join('')}</div>` : ''}
 <h2>${esc(w.systems)}</h2>${table(
     [[w.system], [w.kind], [w.mode]],
     bindings(data).map((b) => [esc(b.name), esc(b.role), esc(b.binding === 'real' ? w.real : w.virtual)]),

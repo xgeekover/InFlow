@@ -3,7 +3,17 @@ import { z } from 'zod';
 import { graphOf } from '../../core/graph.ts';
 import type { AdapterManifest } from '../../core/port.ts';
 import type { AiSettings, RunSnapshot, StepRow, TraceRow } from '../../shared/ipc.ts';
-import { type Definitions, type FlowNode, NODE_DATA, type RunRecord, Scenario } from '../../shared/model.ts';
+import {
+  type Definitions,
+  type FlowNode,
+  type GraphType,
+  KINDS,
+  NODE_DATA,
+  Pipeline,
+  type RunRecord,
+  Scenario,
+  Workflow,
+} from '../../shared/model.ts';
 import { AppError } from '../../shared/rpc.ts';
 import { createProvider } from './provider.ts';
 
@@ -138,22 +148,44 @@ const Draft = z.object({
   ),
 });
 
-function planner(manifests: AdapterManifest[], language: 'ko' | 'en'): string {
-  const kinds = Object.fromEntries(
-    Object.entries(NODE_DATA).map(([kind, schema]) => [
-      kind,
-      z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }).properties,
-    ]),
-  );
-  return `You draft test scenarios for a tool that tests integrations between industrial systems. A scenario is a graph of steps.
-Rules of the graph:
-- Exactly one "start". Every path finishes at an "end".
+const STEPS = `- Exactly one "start". Every path finishes at an "end".
 - Every output leads to one node; only "fork" may lead to several, and all its branches meet at one "join".
-- "condition" has the outputs "true" and "false". "loop" has "body" and "done", and the last step of the body leads back to the loop. Every other node uses "out".
+- "condition" has the outputs "true" and "false". "loop" has "body" and "done", and the last step of the body leads back to the loop. Every other node uses "out".`;
+const VALUES = `Values may contain templates: {{variable}}, {{saved.payload.field}}, {{last.status}}, {{loop.index}}, {{$uuid}}, {{$now}}. A step's result is kept under its "saveAs" name.
+"actor": "peer" talks to the system. "system" acts as the simulated system itself.`;
+const GUIDE: Record<GraphType, { what: string; rules: string; values: string }> = {
+  scenario: {
+    what: 'You draft test scenarios for a tool that tests integrations between industrial systems. A scenario is a graph of steps.',
+    rules: STEPS,
+    values: `${VALUES}\nPrefer checks ("assertions", "expect", "verify") over plain sends.`,
+  },
+  workflow: {
+    what: 'You draft business workflows for an industrial automation tool. A workflow is a graph of steps that runs once per request or schedule.',
+    rules: STEPS,
+    values: `${VALUES}\nWhat the workflow was started with is in {{input.field}}.`,
+  },
+  pipeline: {
+    what: 'You draft event streams for an industrial automation tool. A stream runs all the time: events go from sources through steps to outputs.',
+    rules: `- At least one "source" and at least one "sink" or "trigger". There is no "start" and no "end", and nothing may lead back.
+- Every path finishes at a "sink" or a "trigger". An output may lead to several nodes; each of them gets every event.
+- "route" has the outputs "true" and "false". Every other node uses "out".`,
+    values: `Values may contain templates over the event: {{payload.field}}, {{key}}, {{address}}, {{headers.name}}, {{ts}}, {{correlationId}}.`,
+  },
+};
+
+function planner(type: GraphType, manifests: AdapterManifest[], language: 'ko' | 'en'): string {
+  const guide = GUIDE[type];
+  const kinds = Object.fromEntries(
+    Object.entries(NODE_DATA)
+      .filter(([kind]) => (KINDS[type] as readonly string[]).includes(kind))
+      .map(([kind, schema]) => [kind, z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }).properties]),
+  );
+  return `${guide.what}
+Rules of the graph:
+${guide.rules}
 - Use only the channel IDs, interface IDs and operations given by the user message. Never invent one.
-Values may contain templates: {{variable}}, {{saved.payload.field}}, {{last.status}}, {{loop.index}}, {{$uuid}}, {{$now}}. A step's result is kept under its "saveAs" name.
-"actor": "peer" talks to the system. "system" acts as the simulated system itself.
-Prefer checks ("assertions", "expect", "verify") over plain sends. Do not write statements that delete or change existing data unless the user asks for it.
+${guide.values}
+Do not write statements that delete or change existing data unless the user asks for it.
 Settings per node kind, as JSON Schema properties:
 ${JSON.stringify(kinds)}
 Operations per protocol:
@@ -161,15 +193,16 @@ ${JSON.stringify(Object.fromEntries(manifests.map((m) => [m.protocol, m.operatio
 Write names, labels and the description in ${languageName(language)}.`;
 }
 
-export async function draftScenario(
+export async function draftFlow(
   ai: AiSettings,
   key: string,
+  type: GraphType,
   prompt: string,
   defs: Definitions,
   manifests: AdapterManifest[],
   language: 'ko' | 'en',
   signal: AbortSignal,
-): Promise<Scenario> {
+): Promise<Scenario | Workflow | Pipeline> {
   const provider = createProvider(ai, key);
   const used = new Set(defs.channels.map((c) => c.protocol));
   // Names and shapes only: no connection settings, no variables, no samples.
@@ -198,18 +231,21 @@ export async function draftScenario(
   delete schema.$schema;
   const answer = await provider.ask(
     planner(
+      type,
       manifests.filter((m) => used.has(m.protocol)),
       language,
     ),
-    `${JSON.stringify(known)}\n\nDraft a scenario for this request:\n${prompt}`,
+    `${JSON.stringify(known)}\n\nDraft a ${type} for this request:\n${prompt}`,
     schema,
     signal,
   );
-  return toScenario(answer);
+  return toFlow(answer, type);
 }
 
+const FLOWS = { scenario: Scenario, workflow: Workflow, pipeline: Pipeline };
+
 /** The answer is outside input: it has to pass the same checks as anything typed into the app. */
-export function toScenario(answer: string): Scenario {
+export function toFlow(answer: string, type: GraphType = 'scenario'): Scenario | Workflow | Pipeline {
   const wrong = (why: string) => new AppError('aiDraft', `The AI draft could not be used: ${why}`);
   // Small models like to wrap JSON in a sentence or a code fence.
   const text = answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1);
@@ -233,7 +269,9 @@ export function toScenario(answer: string): Scenario {
       throw wrong(`${n.label || n.id}: ${(e as Error).message}`);
     }
   });
-  const scenario = Scenario.safeParse({
+  const foreign = draft.data.nodes.find((n) => !(KINDS[type] as readonly string[]).includes(n.kind));
+  if (foreign) throw wrong(`${foreign.label || foreign.id}: a step of the kind ${foreign.kind} does not belong here`);
+  const flow = FLOWS[type].safeParse({
     id: randomUUID(),
     name: draft.data.name.trim().slice(0, 120) || 'AI',
     description: draft.data.description.slice(0, 4000),
@@ -247,6 +285,6 @@ export function toScenario(answer: string): Scenario {
       })),
     },
   });
-  if (!scenario.success) throw wrong(z.prettifyError(scenario.error).slice(0, 300));
-  return scenario.data;
+  if (!flow.success) throw wrong(z.prettifyError(flow.error).slice(0, 300));
+  return flow.data;
 }

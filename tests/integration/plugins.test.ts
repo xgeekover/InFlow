@@ -25,9 +25,16 @@ describe('plugins', () => {
     expect((await w.invoke('catalog.manifests', null)).some((m) => m.protocol === 'x-modbus')).toBe(true);
 
     await w.save('systems', { id: 'plc', name: 'PLC', role: 'PLC' });
-    await w.save('channels', { id: 'plc', systemId: 'plc', name: 'PLC', protocol: 'x-modbus', virtualConfig: { port: freePort() } } as Partial<Channel>);
+    await w.save('channels', {
+      id: 'plc',
+      systemId: 'plc',
+      name: 'PLC',
+      protocol: 'x-modbus',
+      virtualConfig: { port: freePort() },
+    } as Partial<Channel>);
     await w.save('environments', { id: 'sim', name: 'Sim', mode: 'simulation' });
-    const act = (operation: string, address: string, extra = {}) => ['action', { channelId: 'plc', operation, address, ...extra }] as const;
+    const act = (operation: string, address: string, extra = {}) =>
+      ['action', { channelId: 'plc', operation, address, ...extra }] as const;
     await w.save('scenarios', {
       id: 'sc',
       name: 'Modbus',
@@ -35,7 +42,12 @@ describe('plugins', () => {
         many: [...act('write', '100', { payload: '[7, 8, 9]' })],
         one: [...act('write', '103', { payload: '10' })],
         plc: [...act('set', '104', { actor: 'system', payload: '11' })],
-        read: [...act('read', '100', { params: { count: 5 }, assertions: [eq('payload.values.0', '7'), eq('payload.values.3', '10'), eq('payload.values.4', '11')] })],
+        read: [
+          ...act('read', '100', {
+            params: { count: 5 },
+            assertions: [eq('payload.values.0', '7'), eq('payload.values.3', '10'), eq('payload.values.4', '11')],
+          }),
+        ],
       }),
     });
     const r = await w.execute('sc', 'sim');
@@ -70,7 +82,10 @@ describe('plugins', () => {
     const folder = mkdtempSync(join(tmpdir(), 'plug-'));
     await expect(w.plane.plugins.install(folder)).rejects.toThrow(/no plugin.json/);
     cpSync(SOURCE, folder, { recursive: true });
-    writeFileSync(join(folder, 'plugin.json'), JSON.stringify({ name: '../evil', version: '1', label: 'x', adapter: { operations: [] } }));
+    writeFileSync(
+      join(folder, 'plugin.json'),
+      JSON.stringify({ name: '../evil', version: '1', label: 'x', adapter: { operations: [] } }),
+    );
     await expect(w.plane.plugins.install(folder)).rejects.toThrow(/name/);
     await expect(w.invoke('plugin.remove', { name: '../evil' })).rejects.toThrow(/does not exist/);
   });

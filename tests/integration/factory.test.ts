@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type Channel, Line, LoadTest, Pipeline } from '../../src/shared/model.ts';
 import { behavior, rule } from '../helpers/bench.ts';
@@ -5,6 +7,7 @@ import { startControlPlane } from '../helpers/control-plane.ts';
 import { chain, graph } from '../helpers/graph.ts';
 import { BROKERS, fresh, postgres, topic } from '../helpers/servers.ts';
 import { freePort, HOST, PW } from '../helpers/worker-pool.ts';
+import { unzip } from '../helpers/zip.ts';
 
 let w: Awaited<ReturnType<typeof startControlPlane>>;
 afterEach(async () => {
@@ -200,6 +203,15 @@ describe('virtual lines and load', () => {
       ['pipeline', 'passed'],
       ['scenario', 'passed'],
     ]);
+    for (const format of ['html', 'xlsx'] as const) {
+      const path = join(w.dir, `report.${format}`);
+      await w.plane.exportReport(r.runId, format, 'ko', path);
+      const content = readFileSync(path);
+      const text = format === 'html' ? content.toString() : [...unzip(content).values()].join('');
+      for (const word of ['MES bridge', '가상 라인', '전달', '완성', '초당 처리', '시간에 따른 변화'])
+        expect(text).toContain(word);
+      expect(text).not.toMatch(/<script/);
+    }
     await db.query(`DROP TABLE ${table}`);
     await db.end();
   });

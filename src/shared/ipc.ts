@@ -43,6 +43,8 @@ export const RunQuery = z.object({
   kind: z.enum(RUN_KINDS).optional(),
   /** The scenario, workflow, stream, line or load test. */
   subjectId: Id.optional(),
+  /** Who started it: `user`, `run <id>`, `stream <id>`, … */
+  origin: z.string().max(200).optional(),
   status: z.enum(['queued', 'running', 'passed', 'failed', 'cancelled', 'aborted']).optional(),
   ...Page,
 });
@@ -168,7 +170,11 @@ export const REQUESTS = {
   'settings.set': SettingsPatch,
   'ai.models': z.null(),
   'ai.analyzeRun': z.object({ runId: Id, language: z.enum(['ko', 'en']) }),
-  'ai.draftScenario': z.object({ prompt: z.string().trim().min(1).max(4000), language: z.enum(['ko', 'en']) }),
+  'ai.draft': z.object({
+    type: z.enum(['scenario', 'workflow', 'pipeline']),
+    prompt: z.string().trim().min(1).max(4000),
+    language: z.enum(['ko', 'en']),
+  }),
   'sample.install': z.null(),
 } as const;
 export type RequestName = keyof typeof REQUESTS;
@@ -252,7 +258,7 @@ export interface Responses {
   'settings.set': Settings;
   'ai.models': string[];
   'ai.analyzeRun': { text: string };
-  'ai.draftScenario': { scenario: Scenario; issues: GraphIssue[] };
+  'ai.draft': { flow: Scenario | Workflow | Pipeline; issues: GraphIssue[] };
   'sample.install': { scenarioIds: string[] };
 }
 

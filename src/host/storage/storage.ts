@@ -291,6 +291,7 @@ export class Storage {
     const where = and(
       q.kind ? eq(t.runs.kind, q.kind) : undefined,
       q.subjectId ? eq(t.runs.scenarioId, q.subjectId) : undefined,
+      q.origin ? eq(t.runs.origin, q.origin) : undefined,
       q.status ? eq(t.runs.status, q.status) : undefined,
     );
     const items = (await this.orm

@@ -9,9 +9,12 @@ import { NO_SERVICES, type Services } from '../engine/services.ts';
 import type { EventName, Events, ProcessView, RequestName, Responses, RunSnapshot, Settings } from '../shared/ipc.ts';
 import {
   type Channel,
+  type Definitions,
   type EntityKind,
   type EntityOf,
+  type Environment,
   type FaultSpec,
+  type GraphType,
   type Pipeline,
   RUN_KINDS,
   type Scenario,
@@ -20,17 +23,17 @@ import {
   type Workflow,
 } from '../shared/model.ts';
 import { AppError } from '../shared/rpc.ts';
-import { analyzeRun, draftScenario } from './ai/assistant.ts';
+import { analyzeRun, draftFlow } from './ai/assistant.ts';
 import { createProvider } from './ai/provider.ts';
 import { HostContext } from './context.ts';
 import type { DataEvents } from './data-plane.ts';
 import { EndpointPool, type Lease } from './endpoint-pool.ts';
 import { dedicated, SharedWorkers } from './executor.ts';
-import { Plugins } from './plugins.ts';
 import type { DataLink } from './jobs.ts';
 import { Lines } from './lines.ts';
 import { Loads } from './loads.ts';
 import { Monitor } from './monitor.ts';
+import { Plugins } from './plugins.ts';
 import { writeReport } from './report/writer.ts';
 import { maskedTrace } from './run-session.ts';
 import { SAMPLE } from './sample.ts';
@@ -73,7 +76,10 @@ export interface ControlPlaneDeps {
   dataDir: string;
 }
 
-type HostRequest = Exclude<RequestName, 'secret.save' | 'secret.status' | 'report.export' | 'plugin.install' | 'files.choose'>;
+type HostRequest = Exclude<
+  RequestName,
+  'secret.save' | 'secret.status' | 'report.export' | 'plugin.install' | 'files.choose'
+>;
 
 /** Use cases of the app. Runs in the engine process, away from the UI. */
 export class ControlPlane {
@@ -317,10 +323,7 @@ export class ControlPlane {
         this.ctx.environment(q.environmentId),
         this.startable(),
       ]);
-      const { manifests } = this.deps;
-      return q.type === 'pipeline'
-        ? validatePipeline(q.value as Pipeline, defs, environment, manifests, known)
-        : validateFlow(q.value as Workflow, defs, environment, manifests, q.type, known);
+      return this.check(q.type, q.value, defs, environment, known);
     },
     'mapping.preview': async ({ mapping, input }: { mapping: EntityOf<'mappings'>; input: string }) => {
       try {
@@ -529,22 +532,23 @@ export class ControlPlane {
         ),
       };
     },
-    'ai.draftScenario': async (
-      { prompt, language }: { prompt: string; language: 'ko' | 'en' },
+    'ai.draft': async (
+      { type, prompt, language }: { type: GraphType; prompt: string; language: 'ko' | 'en' },
       signal: AbortSignal,
     ) => {
       const { ai } = this.ctx.settings;
       const defs = await this.ctx.definitions();
-      const scenario = await draftScenario(
+      const flow = await draftFlow(
         ai,
         await this.aiKey(ai.secretId),
+        type,
         prompt,
         defs,
         this.manifests,
         language,
         signal,
       );
-      return { scenario, issues: validateFlow(scenario, defs, null, this.manifests) };
+      return { flow, issues: this.check(type, flow, defs, null, await this.startable()) };
     },
     'sample.install': async () => {
       for (const [kind, items] of SAMPLE) for (const item of items) await this.deps.storage.save(kind, item as never);
@@ -552,6 +556,18 @@ export class ControlPlane {
       return { scenarioIds: SAMPLE.find(([k]) => k === 'scenarios')![1].map((s) => s.id) };
     },
   };
+
+  private check(
+    type: GraphType,
+    value: Scenario | Workflow | Pipeline,
+    defs: Definitions,
+    environment: Environment | null,
+    known: Startable,
+  ) {
+    return type === 'pipeline'
+      ? validatePipeline(value as Pipeline, defs, environment, this.manifests, known)
+      : validateFlow(value as Workflow, defs, environment, this.manifests, type, known);
+  }
 
   private async aiKey(secretId: string | null): Promise<string> {
     return secretId ? ((await this.secrets([secretId]))[secretId] ?? '') : '';
@@ -564,7 +580,9 @@ export class ControlPlane {
   /** Main asks for the path first, so this is not part of the UI's request list. */
   async exportReport(runId: string, format: 'html' | 'xlsx', language: 'ko' | 'en', path: string): Promise<void> {
     const { run, snapshot } = await this.deps.storage.run(runId);
-    await writeReport(this.deps.storage, run, snapshot as RunSnapshot, format, language, path);
+    await writeReport(this.deps.storage, run, snapshot as RunSnapshot, format, language, path, (subject, since) =>
+      this.monitor.history(subject, since),
+    );
   }
 
   private async changed(kind: EntityKind) {

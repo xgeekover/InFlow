@@ -12,8 +12,7 @@ export async function loadPlugin(ref: PluginRef): Promise<ProtocolAdapter> {
     throw new Error(`The code of ${ref.manifest.label} has changed since it was installed. Install it again.`);
   const module = (await import(/* @vite-ignore */ pathToFileURL(ref.file).href)) as { default?: unknown };
   const code = module.default as Partial<ProtocolAdapter> | undefined;
-  if (typeof code?.createClient !== 'function')
-    throw new Error(`${ref.manifest.label} does not export createClient`);
+  if (typeof code?.createClient !== 'function') throw new Error(`${ref.manifest.label} does not export createClient`);
   if (ref.manifest.simulator !== 'none' && typeof code.createSimulator !== 'function')
     throw new Error(`${ref.manifest.label} does not export createSimulator`);
   return { ...code, manifest: ref.manifest } as ProtocolAdapter;

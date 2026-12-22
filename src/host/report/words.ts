@@ -1,7 +1,18 @@
-import type { RunStatus, StepStatus } from '../../shared/model.ts';
+import type { RunKind, RunStatus, StepStatus } from '../../shared/model.ts';
 
 const ko = {
   title: '실행 보고서',
+  kinds: {
+    scenario: 'E2E 시나리오',
+    workflow: '업무',
+    pipeline: '스트림',
+    line: '가상 라인',
+    load: '부하 시험',
+  } as Record<RunKind, string>,
+  figures: '수치',
+  curves: '시간에 따른 변화',
+  children: '함께 실행한 것',
+  app: '앱 전체',
   summary: '요약',
   steps: '단계',
   checks: '확인',
@@ -16,7 +27,6 @@ const ko = {
   finished: '끝',
   duration: '걸린 시간',
   status: '결과',
-  scenario: '시나리오',
   result: '결과',
   firstError: '처음 실패한 곳',
   failures: '실패한 단계',
@@ -70,6 +80,17 @@ const ko = {
 };
 const en: typeof ko = {
   title: 'Run report',
+  kinds: {
+    scenario: 'E2E scenario',
+    workflow: 'Workflow',
+    pipeline: 'Stream',
+    line: 'Virtual line',
+    load: 'Load test',
+  },
+  figures: 'Figures',
+  curves: 'Over time',
+  children: 'Started by this run',
+  app: 'Whole app',
   summary: 'Summary',
   steps: 'Steps',
   checks: 'Checks',
@@ -84,7 +105,6 @@ const en: typeof ko = {
   finished: 'Finished',
   duration: 'Duration',
   status: 'Result',
-  scenario: 'Scenario',
   result: 'Result',
   firstError: 'First failure',
   failures: 'Failed steps',

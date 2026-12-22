@@ -1,4 +1,5 @@
 import writeExcelFile, { type CellObject, type Row } from 'write-excel-file/node';
+import { metricLabel, metricUnit } from '../../shared/metric-names.ts';
 import { bindings, channelStats, clip, stamp, text } from './stats.ts';
 import { WORDS } from './words.ts';
 import type { ReportData } from './writer.ts';
@@ -38,7 +39,7 @@ export async function writeXlsx(data: ReportData, path: string): Promise<void> {
   const round = (n: number) => Math.round(n * 1000) / 1000;
 
   const summary: Row[] = [
-    [label(w.scenario), cell(run.scenarioName)],
+    [label(w.kinds[run.kind]), cell(run.scenarioName)],
     [
       label(w.status),
       cell(w.statuses[run.status], { fontWeight: 'bold', textColor: run.status === 'passed' ? '#12703A' : '#B3261E' }),
@@ -73,6 +74,29 @@ export async function writeXlsx(data: ReportData, path: string): Promise<void> {
         c.responses,
         ...(c.responses ? [round(c.average), round(c.p95), round(c.max)] : []),
       ]),
+    ),
+  ];
+  const figures: Row[] = [run, ...data.started].flatMap((r) => {
+    const items = Object.entries(r.summary?.metrics ?? {});
+    if (items.length === 0) return [];
+    return [
+      [label(r.scenarioName), cell(w.kinds[r.kind]), cell(w.statuses[r.status])],
+      ...rows(items.map(([k, v]) => [metricLabel(k, language), round(v), metricUnit(k)])),
+      [],
+    ];
+  });
+  const curveRows: Row[] = [
+    head([w.time, w.name, w.figures, w.count, '']),
+    ...rows(
+      data.curves.flatMap((c) =>
+        c.points.map(([ts, v]) => [
+          new Date(ts),
+          c.of || w.app,
+          metricLabel(c.metric, language),
+          round(v),
+          metricUnit(c.metric),
+        ]),
+      ),
     ),
   ];
   const stepRows: Row[] = [
@@ -147,6 +171,10 @@ export async function writeXlsx(data: ReportData, path: string): Promise<void> {
   const widths = (...n: number[]) => n.map((width) => ({ width }));
   await writeExcelFile([
     { sheet: w.summary, data: summary, columns: widths(24, 30, 14, 14, 14, 14, 14, 14) },
+    ...(figures.length > 0 ? [{ sheet: w.figures, data: figures, columns: widths(30, 16, 12) }] : []),
+    ...(data.curves.length > 0
+      ? [{ sheet: w.curves, data: curveRows, columns: widths(20, 26, 26, 14, 8), stickyRowsCount: 1 }]
+      : []),
     { sheet: w.steps, data: stepRows, columns: widths(20, 28, 12, 10, 10, 14, 8, 50, 38), stickyRowsCount: 1 },
     { sheet: w.checks, data: checkRows, columns: widths(28, 10, 10, 34, 34, 34), stickyRowsCount: 1 },
     {

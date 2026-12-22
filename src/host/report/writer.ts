@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads';
-import type { RunSnapshot, StepRow, TraceRow } from '../../shared/ipc.ts';
+import type { MetricPoint, RunSnapshot, StepRow, TraceRow } from '../../shared/ipc.ts';
 import type { RunRecord } from '../../shared/model.ts';
 import type { StorageClient } from '../storage-client.ts';
 import { workerUrl } from '../worker-path.ts';
@@ -15,11 +15,55 @@ export interface ReportData {
   messages: { total: number; items: TraceRow[] };
   flows: { correlationId: string; messages: number; startedAt: number; durationMs: number; errors: number }[];
   language: 'ko' | 'en';
+  /** Streams, lines, load tests and workflows that this run has started. */
+  started: RunRecord[];
+  curves: Curve[];
+}
+export interface Curve {
+  /** The run it belongs to, or empty for the whole app. */
+  of: string;
+  metric: string;
+  points: [ts: number, value: number][];
 }
 export interface ReportJob {
   data: ReportData;
   format: 'html' | 'xlsx';
   path: string;
+}
+
+/** What each kind of run draws, most telling first. */
+const CURVES: Partial<Record<RunRecord['kind'], string[]>> = {
+  pipeline: ['perSecond', 'p99', 'lag', 'queue', 'heapMb'],
+  load: ['perSecond', 'p95', 'p99', 'inFlight', 'failed'],
+  line: ['finished', 'inside', 'down'],
+};
+const APP_CURVES = ['cpu', 'memoryMb'];
+const MAX_POINTS = 600;
+
+export const curveOf = (run: RunRecord): string =>
+  run.kind === 'load' ? `load:${run.id}` : `${run.kind}:${run.scenarioId}`;
+
+type History = (subject: string, since: number) => Promise<MetricPoint[]>;
+
+async function readCurves(run: RunRecord, started: RunRecord[], history: History): Promise<Curve[]> {
+  const until = (run.finishedAt ?? Date.now()) + 1500;
+  const curves: Curve[] = [];
+  const add = async (of: string, subject: string, since: number, metrics: string[]) => {
+    const points = (await history(subject, since)).filter((p) => p.ts <= until);
+    if (points.length < 2) return;
+    const every = Math.ceil(points.length / MAX_POINTS);
+    const some = points.filter((_, i) => i % every === 0);
+    for (const metric of metrics) {
+      const values = some.map((p): [number, number] => [p.ts, p[metric] ?? 0]);
+      if (values.some(([, v]) => v !== 0)) curves.push({ of, metric, points: values });
+    }
+  };
+  for (const r of [run, ...started].slice(0, 10)) {
+    const metrics = CURVES[r.kind];
+    if (metrics) await add(r.scenarioName, curveOf(r), r.startedAt, metrics);
+  }
+  await add('', 'app', run.startedAt, APP_CURVES);
+  return curves;
 }
 
 type Rows<T> = { total: number; items: T[] };
@@ -51,9 +95,10 @@ export async function collect(
   language: 'ko' | 'en',
   maxSteps = MAX_STEPS,
   maxMessages = MAX_MESSAGES,
+  history: History = async () => [],
 ): Promise<ReportData> {
   const runId = run.id;
-  const [steps, messages, flows] = await Promise.all([
+  const [steps, messages, flows, started] = await Promise.all([
     read(
       (limit, offset, failed) =>
         storage.steps({ runId, limit, offset, ...(failed ? { status: 'failed' as const } : {}) }),
@@ -61,8 +106,10 @@ export async function collect(
     ),
     read((limit, offset, onlyProblems) => storage.traces({ runId, limit, offset, onlyProblems }), maxMessages),
     storage.flows(runId, 200),
+    storage.runs({ origin: `run ${runId}`, limit: 100, offset: 0 }),
   ]);
-  return { run, snapshot, steps, messages, flows, language };
+  const curves = await readCurves(run, started.items, history);
+  return { run, snapshot, steps, messages, flows, language, started: started.items, curves };
 }
 
 /** Rendering tens of thousands of rows takes seconds, so it gets a thread of its own. */
@@ -73,8 +120,10 @@ export async function writeReport(
   format: 'html' | 'xlsx',
   language: 'ko' | 'en',
   path: string,
+  history?: History,
 ): Promise<void> {
-  const job: ReportJob = { data: await collect(storage, run, snapshot, language), format, path };
+  const data = await collect(storage, run, snapshot, language, MAX_STEPS, MAX_MESSAGES, history);
+  const job: ReportJob = { data, format, path };
   await new Promise<void>((resolve, reject) => {
     const worker = new Worker(workerUrl('report-worker'), { workerData: job, name: 'report', stderr: true });
     let problem: Error | null = null;

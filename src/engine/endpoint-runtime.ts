@@ -1,4 +1,3 @@
-import type { PluginRef } from '../core/plugin.ts';
 import type { MessageCodec } from '../core/codec.ts';
 import { createCodec } from '../core/codec.ts';
 import { evaluateGroup } from '../core/condition.ts';
@@ -7,6 +6,7 @@ import { COPY, corruptPayload, type FaultDecision, FaultPipeline } from '../core
 import { globMatch } from '../core/glob.ts';
 import { applyMapping } from '../core/mapping.ts';
 import { getPath } from '../core/path.ts';
+import type { PluginRef } from '../core/plugin.ts';
 import {
   type Config,
   carriesHeaders,
