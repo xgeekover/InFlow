@@ -21,6 +21,7 @@ export interface BenchOptions {
   schemas?: unknown[];
   mappings?: unknown[];
   environment?: Partial<Environment>;
+  resolveSecrets?: (ids: string[]) => Promise<Record<string, string>>;
 }
 
 /** Runs a scenario with the real session, pool and runtime, but without Workers or a database. */
@@ -36,7 +37,8 @@ export async function bench(options: BenchOptions, scenario: Scenario, onSession
   const pool = new EndpointPool({
     manifest: (p) => adapter(p).manifest,
     peerConfig: (_, c) => c,
-    resolveSecrets: async (ids) => Object.fromEntries(ids.map((id) => [id, `secret-${id}`])),
+    resolveSecrets:
+      options.resolveSecrets ?? (async (ids) => Object.fromEntries(ids.map((id) => [id, `secret-${id}`]))),
     create: (spec, events) => new EndpointRuntime(spec, adapter(spec.channel.protocol), events),
     onTrace: (m) => session.onTrace(m),
     onState: () => {},

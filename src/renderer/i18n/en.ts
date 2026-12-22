@@ -202,6 +202,7 @@ const en: Locale = {
     invalidJson: 'Not valid JSON',
   },
   fault: {
+    copy: 'Copy',
     delay: 'Delay',
     drop: 'Loss',
     duplicate: 'Duplicate',

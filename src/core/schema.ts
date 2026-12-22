@@ -42,19 +42,22 @@ function checkValue(field: SchemaField, path: string, value: unknown): string[] 
   return problems;
 }
 
+const NONE = new Set<string>();
 /** `items[].qty` applies the rule to every element. */
-function expand(root: unknown, path: string): { path: string; value: unknown }[] {
+function expand(root: unknown, path: string, described: Set<string>): { path: string; value: unknown }[] {
   const at = path.indexOf('[]');
   if (at < 0) return [{ path, value: getPath(root, path) }];
   const head = path.slice(0, at);
   const rest = path.slice(at + 2).replace(/^\./, '');
   const list = head === '' ? root : getPath(root, head);
-  // Not `[]`: a rule for the elements of a list that is not there must not pass unnoticed.
+  // Whether the list itself may be missing is up to its own rule, when there is one. Otherwise a rule
+  // for the elements of a list that is not there must not pass unnoticed.
+  if (!Array.isArray(list) && described.has(head)) return [];
   if (!Array.isArray(list)) return [{ path: `${head || 'message'} (list)`, value: undefined }];
   return list.flatMap((item, i) =>
     rest === ''
       ? [{ path: `${head}[${i}]`, value: item }]
-      : expand(item, rest).map((e) => ({ path: `${head}[${i}].${e.path}`, value: e.value })),
+      : expand(item, rest, NONE).map((e) => ({ path: `${head}[${i}].${e.path}`, value: e.value })),
   );
 }
 
@@ -70,7 +73,10 @@ export function validateMessage(schema: MessageSchema, message: unknown): string
   if (extra !== undefined) return [`message: unexpected text after the last field: ${clip(toText(extra))}`];
   const cut = (message as Record<string, unknown> | null)?.[CUT];
   if (cut !== undefined) return [`${toText(cut)}: the message ends in the middle of this field`];
-  return schema.fields.flatMap((f) => expand(message, f.path).flatMap((e) => checkValue(f, e.path, e.value)));
+  const described = new Set(schema.fields.map((f) => f.path));
+  return schema.fields.flatMap((f) =>
+    expand(message, f.path, described).flatMap((e) => checkValue(f, e.path, e.value)),
+  );
 }
 
 export function schemaAssertion(schema: MessageSchema, message: unknown): AssertionResult {

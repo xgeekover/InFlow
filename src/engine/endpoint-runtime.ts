@@ -17,6 +17,7 @@ import {
 import { renderPayload, renderRecord, renderText, type Scope, toText } from '../core/template.ts';
 import type { Channel, FaultSpec, Mapping, MessageSchema, RuleAction, Side, TraceMessage } from '../shared/model.ts';
 import { untilAborted } from './abort.ts';
+import { LOST } from './journal.ts';
 import { Masker } from './masking.ts';
 import {
   type EndpointEvents,
@@ -224,7 +225,14 @@ export class EndpointRuntime implements EndpointHandle {
     return result;
   }
 
-  private async send(request: ExecuteRequest, params: Config, signal: AbortSignal, replyTo?: unknown) {
+  /** `automatic` sends come from a rule or generator: when one fails, no step reports or repeats it. */
+  private async send(
+    request: ExecuteRequest,
+    params: Config,
+    signal: AbortSignal,
+    automatic = false,
+    replyTo?: unknown,
+  ) {
     const { manifest } = this.adapter;
     const decision = this.faults.decide('out');
     const headers = { ...request.headers };
@@ -243,6 +251,7 @@ export class EndpointRuntime implements EndpointHandle {
       payload = structuredClone(payload);
       setPath(payload as Record<string, unknown>, key, request.correlationId);
     }
+    const correlationId = request.correlationId || this.correlationOf(headers, payload);
     if (decision.corrupt.length > 0) payload = corruptPayload(payload, decision.corrupt, this.hex);
     // An injected delay stands for a slow network, so it is part of the measured time.
     const begun = now();
@@ -251,7 +260,7 @@ export class EndpointRuntime implements EndpointHandle {
     const base = {
       operation: request.operation,
       address: request.address,
-      correlationId: request.correlationId,
+      correlationId,
       headers,
       payload,
     };
@@ -282,13 +291,14 @@ export class EndpointRuntime implements EndpointHandle {
       };
     }
 
+    const failed = automatic ? LOST : '';
     let result!: ExecuteResult;
     for (let copy = 0; copy < decision.copies; copy++) {
       const endpoint = this.endpoint;
       const started = copy === 0 ? begun : now();
       const faults = copy === 0 ? decision.applied : [...decision.applied, COPY];
       if (!endpoint) {
-        this.trace({ ...base, direction: 'out', ts: started, faults, error: 'not connected' });
+        this.trace({ ...base, direction: 'out', ts: started, faults, status: failed, error: 'not connected' });
         throw new Error('Endpoint is disconnected');
       }
       const op: Operation = {
@@ -340,6 +350,7 @@ export class EndpointRuntime implements EndpointHandle {
       } catch (e) {
         if (answered) throw e;
         out.durationMs = now() - started;
+        out.status = failed;
         out.error = this.masker.text((e as Error)?.message || String(e));
         this.flushTrace(out);
         throw new Error(out.error);
@@ -534,6 +545,7 @@ export class EndpointRuntime implements EndpointHandle {
         },
         {},
         AbortSignal.timeout(30_000),
+        true,
         action.type === 'reply' ? message.replyTo : undefined,
       );
     } catch (e) {

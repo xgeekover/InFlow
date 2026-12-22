@@ -5,6 +5,7 @@ import { corruptPayload } from '../../src/core/fault.ts';
 import { validateGraph, validateScenario } from '../../src/core/graph.ts';
 import { matchesPattern } from '../../src/core/regex.ts';
 import { decodeWithSchema, validateMessage } from '../../src/core/schema.ts';
+import { Masker } from '../../src/engine/masking.ts';
 import { analysisInput } from '../../src/host/ai/assistant.ts';
 import { Condition, type Definitions, FaultSpec, MessageSchema } from '../../src/shared/model.ts';
 import { behavior, bench, rule } from '../helpers/bench.ts';
@@ -501,5 +502,162 @@ describe('AI requests', () => {
     expect(input(false)).toContain('ORA-00001');
     expect(input(false)).toContain('No answer within 500 ms');
     expect(input(true)).toContain('LOT-A1');
+  });
+});
+
+describe('masking', () => {
+  it('keeps the shape of a result, whatever the password is', async () => {
+    for (const word of ['pass', 'data', '1234', 'status']) {
+      const c = { ...pigeon, virtualConfig: { pw: { $secret: word } } };
+      const r = await bench(
+        { adapters: [pigeonPost()], channels: [c], resolveSecrets: async () => ({ [word]: word }) },
+        scenario(
+          chain({
+            a: [
+              'action',
+              {
+                channelId: 'mes',
+                operation: 'call',
+                payload: '{"n":12345,"m":1234}',
+                assertions: [{ left: 'status', op: 'eq', right: '200' }],
+              },
+            ],
+          }),
+        ),
+      );
+      expect(r.summary).toMatchObject({ steps: { passed: 3, failed: 0 }, assertions: { total: 1, failed: 0 } });
+      expect(r.of('a').at(-1)).toMatchObject({ status: 'passed', durationMs: expect.any(Number) });
+      expect(r.of('a').at(-1)!.data).toMatchObject({ request: { payload: { n: 12345 } } });
+    }
+  });
+  it('learns the value of a cookie and not its attributes', () => {
+    const m = new Masker();
+    m.learn({
+      'set-cookie':
+        'SID=abcdef123456; Path=/api/orders; Domain=mes.example.com; Expires=Wed, 21 Oct 2026 07:28:00 GMT, T=zyxwvu98',
+      authorization: 'Bearer token-value-1',
+    });
+    expect(m.text('/api/orders mes.example.com 21 Oct')).toBe('/api/orders mes.example.com 21 Oct');
+    expect(m.text('a abcdef123456 b zyxwvu98 c token-value-1')).toBe('a *** b *** c ***');
+  });
+  it('stays quick with a new token in every message', () => {
+    const m = new Masker().add(['pass.word(1)']);
+    const body = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`field${i}`, `some ordinary value ${i}`]));
+    const t0 = performance.now();
+    for (let i = 0; i < 8000; i++) {
+      m.learn({ 'x-csrf-token': `token-${i}-abcdefgh` });
+      m.value(body);
+    }
+    expect(performance.now() - t0).toBeLessThan(2000);
+    expect(m.value({ a: 'x pass.word(1) y token-7999-abcdefgh' })).toEqual({ a: 'x *** y ***' });
+  });
+  it('masks a long token before it is cut', async () => {
+    const token = 'eyJhbGciOi'.repeat(80);
+    const c = {
+      ...pigeon,
+      ...behavior(rule('', [{ type: 'reply', headers: { 'x-auth-token': token }, payload: '{}' }])),
+    };
+    const r = await run(
+      [c],
+      scenario(
+        chain({
+          a: [
+            'action',
+            {
+              channelId: 'mes',
+              operation: 'call',
+              assertions: [{ left: 'headers.x-auth-token', op: 'eq', right: 'x' }],
+            },
+          ],
+        }),
+      ),
+    );
+    expect(r.status).toBe('failed');
+    expect(JSON.stringify([r.steps, r.summary, r.error, r.traces])).not.toContain(token.slice(0, 20));
+  });
+});
+
+describe('what a simulator sent', () => {
+  const emitted = { fromChannelId: 'bus', fromSide: 'emitted', toChannelId: 'bus', toSide: 'emitted', timeoutMs: 1500 };
+  it('counts a step that was repeated once', async () => {
+    const r = await run(
+      [drum],
+      scenario(
+        chain({
+          f: ['fault', { channelId: 'bus', action: 'inject', spec: { kind: 'disconnect', ms: 300 } }],
+          a: [
+            'action',
+            {
+              channelId: 'bus',
+              operation: 'push',
+              actor: 'system',
+              address: 'r',
+              payload: '1',
+              retry: { attempts: 20, delayMs: 60 },
+            },
+          ],
+          v: ['verify', emitted],
+        }),
+      ),
+    );
+    expect(r).toMatchObject({ status: 'passed', error: '' });
+  });
+  it('finds the correlation ID in what a generator sends, and ignores what it sent too early', async () => {
+    const slow = drumNetwork();
+    const join = slow.createClient;
+    slow.createClient = (config, ctx) => {
+      const e = join(config, ctx);
+      return { ...e, open: () => new Promise((r) => setTimeout(() => r(e.open()), 250)) };
+    };
+    const c = {
+      ...drum,
+      correlation: { source: 'payload' as const, key: 'id' },
+      behavior: {
+        rules: [],
+        initialState: {},
+        generators: [
+          {
+            id: 'g',
+            name: 'g',
+            enabled: true,
+            intervalMs: 50,
+            operation: '',
+            address: 't',
+            payload: '{"id":"{{$uuid}}"}',
+          },
+        ],
+      },
+    };
+    const r = await run(
+      [c],
+      scenario(chain({ d: ['delay', { ms: 300 }], v: ['verify', { ...emitted, timeoutMs: 100 }] })),
+      {
+        adapters: [slow],
+      },
+    );
+    expect(r).toMatchObject({ status: 'passed', error: '' });
+    expect((r.of('v').at(-1)!.data as { sent: number }).sent).toBeGreaterThan(2);
+  });
+  it('skips messages without the field a filter looks at', async () => {
+    const push = (payload: string): ['action', Record<string, unknown>] => [
+      'action',
+      { channelId: 'bus', operation: 'push', address: 't', payload },
+    ];
+    const wait = (right: string): ['expect', Record<string, unknown>] => [
+      'expect',
+      {
+        channelId: 'bus',
+        timeoutMs: 500,
+        matchCorrelation: false,
+        where: { items: [{ left: 'want', op: 'eq', right }] },
+      },
+    ];
+    const make = (right: string) =>
+      scenario(chain({ a: push('{"hb":1}'), b: push('{"order":"A1"}'), w: wait(right) }), {
+        variables: { want: 'A1' },
+      });
+    expect((await run([drum], make('{{payload.order}}'))).status).toBe('passed');
+    const typo = await run([drum], make('{{wnt}}'));
+    expect(typo.error).toContain('wnt');
   });
 });

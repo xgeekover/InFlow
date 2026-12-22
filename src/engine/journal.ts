@@ -1,6 +1,9 @@
 import { COPY } from '../core/fault.ts';
 import type { Side, TraceMessage } from '../shared/model.ts';
 
+/** Status of a message that a rule or generator could not send. */
+export const LOST = 'lost';
+
 export interface JournalEntry {
   message: TraceMessage;
   /** Set once an expect step has used the message, so two steps never count the same one. */
@@ -39,8 +42,8 @@ export class Journal {
       this.count++;
       // Responses belong to the request step; only messages in their own right can be awaited.
       if (message.phase === 'response' || message.operation === 'rule') continue;
-      // A failed step is reported by the step and may be repeated; a simulator's failed send is a lost message.
-      if (message.error && !(message.side === 'system' && message.direction === 'out')) continue;
+      // A failed step is reported by the step and may be repeated. Nobody repeats what a rule failed to send.
+      if (message.error && message.status !== LOST) continue;
       if (message.direction === 'out') {
         // Counted once per send: a message lost on the way was still sent, and an injected copy was not.
         if (message.faults.includes(COPY)) continue;

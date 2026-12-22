@@ -24,6 +24,8 @@ import type { StorageClient } from './storage-client.ts';
 
 const PROGRESS_MS = 200;
 const FLUSH_MS = 250;
+/** Step details are stored per step, so a large body is cut there; the trace keeps more of it. */
+const MAX_DETAIL = 4000;
 const MAX_LATENCIES = 200_000;
 /** Message bodies kept in memory for expect and verify steps. */
 const MAX_JOURNAL_BYTES = 512 * 1024 * 1024;
@@ -37,6 +39,32 @@ export interface RunSessionDeps {
   pool: EndpointPool;
   storage: StorageClient;
   progress(event: Events['run.progress']): void;
+}
+
+const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
+
+/** What is kept of a step. Masked first and cut second, so that no part of a password is left over. */
+function storedStep(s: StepResult, masker: Masker): StepResult {
+  const cut = (value: unknown): unknown => {
+    const text = typeof value === 'string' ? value : JSON.stringify(value);
+    return text !== undefined && text.length > MAX_DETAIL ? `${text.slice(0, MAX_DETAIL)}…` : value;
+  };
+  const details = (value: unknown): unknown =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, k === 'payload' ? cut(v) : details(v)]))
+      : value;
+  return {
+    ...s,
+    correlationId: masker.text(s.correlationId),
+    message: clip(masker.text(s.message), MAX_DETAIL),
+    assertions: s.assertions.map((a) => ({
+      name: clip(masker.text(a.name), 500),
+      passed: a.passed,
+      expected: clip(masker.text(a.expected), 500),
+      actual: clip(masker.text(a.actual), 500),
+    })),
+    ...(s.data === undefined ? {} : { data: details(masker.value(s.data)) }),
+  };
 }
 
 export function maskedTrace(m: TraceMessage, masker: Masker): TraceMessage {
@@ -128,6 +156,7 @@ export class RunSession {
         environment: this.deps.environment,
         defs: this.deps.defs,
         journal: this.journal,
+        since: performance.timeOrigin + performance.now(),
         port: (id) => this.port(id),
         onStep: (s) => this.onStep(s),
         signal: this.controller.signal,
@@ -150,7 +179,7 @@ export class RunSession {
       status = 'failed';
       error = `Results could not be stored: ${this.writeError.message}`;
     }
-    error = this.masker.text(error);
+    error = clip(this.masker.text(error), 2000);
     this.summary.firstError ||= error;
     this.summary.latency = summarizeLatency(this.latencies);
     await this.deps.storage.finishRun(this.runId, status, Date.now(), this.summary);
@@ -246,7 +275,7 @@ export class RunSession {
   // ---- results -----------------------------------------------------------------------------
 
   private onStep(raw: StepResult) {
-    const s = raw.status === 'running' ? raw : this.masker.value(raw);
+    const s = raw.status === 'running' ? raw : storedStep(raw, this.masker);
     this.nodes[s.nodeId] ??= { running: 0, passed: 0, failed: 0, skipped: 0, lastMs: 0, message: '' };
     const node = this.nodes[s.nodeId]!;
     this.dirty.add(s.nodeId);

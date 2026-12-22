@@ -6,7 +6,15 @@ import { applyMapping } from '../core/mapping.ts';
 import { getPath } from '../core/path.ts';
 import { schemaAssertion } from '../core/schema.ts';
 import { checkIntegrity, type IntegrityItem, percentile } from '../core/stats.ts';
-import { renderPayload, renderRecord, renderText, renderValue, type Scope, toText } from '../core/template.ts';
+import {
+  renderPayload,
+  renderRecord,
+  renderText,
+  renderValue,
+  type Scope,
+  toText,
+  unknownPaths,
+} from '../core/template.ts';
 import type {
   AssertionResult,
   ConfigRecord,
@@ -29,6 +37,8 @@ export interface RunnerDeps {
   environment: Environment;
   defs: Definitions;
   journal: Journal;
+  /** Messages before this moment came before every connection was ready, so nobody could receive them. */
+  since: number;
   port(channelId: string): ChannelPort;
   onStep(result: StepResult): void;
   signal: AbortSignal;
@@ -288,7 +298,7 @@ export class ScenarioRunner {
         branch.scope[node.data.saveAs] = payload;
         const target = this.deps.defs.schemas.find((s) => s.id === mapping.targetSchemaId);
         return Promise.resolve({
-          data: { payload: preview(payload) },
+          data: { payload: payload },
           ...(target ? { assertions: [schemaAssertion(target, payload)] } : {}),
         });
       }
@@ -386,10 +396,8 @@ export class ScenarioRunner {
           message: result ? `${result.status} · ${result.durationMs.toFixed(1)} ms` : '',
           ...(error === undefined ? {} : { error }),
           data: {
-            request: { address: request.address, payload: preview(request.payload) },
-            response: result
-              ? { ...result, headers: maskHeaders(result.headers), payload: preview(result.payload) }
-              : null,
+            request: { address: request.address, payload: request.payload },
+            response: result ? { ...result, headers: maskHeaders(result.headers), payload: result.payload } : null,
           },
         };
       }
@@ -412,6 +420,11 @@ export class ScenarioRunner {
       ...port.observation(data.observe),
       ...(data.matchCorrelation && port.correlates ? { correlationId: branch.correlationId } : {}),
     };
+    // A misspelled variable would skip every message; only fields of the message may be missing.
+    const unknown = data.where.items
+      .flatMap((c) => unknownPaths(c.right, this.view(branch)))
+      .filter((path) => !/^(payload|headers|address|operation|status)\b/.test(path));
+    if (unknown.length > 0) return { error: `The filter uses a value that does not exist: ${unknown.join(', ')}` };
     const found: JournalEntry[] = [];
     let scanned = 0;
     const view = this.view(branch);
@@ -422,7 +435,10 @@ export class ScenarioRunner {
         for (; scanned < entries.length && found.length < data.count; scanned++) {
           const entry = entries[scanned]!;
           if (entry.consumed || !globMatch(address, entry.message.address)) continue;
-          if (data.where.items.length > 0 && !evaluateGroup(data.where, { ...view, ...messageScope(entry.message) }))
+          if (
+            data.where.items.length > 0 &&
+            !evaluateGroup(data.where, { ...view, ...messageScope(entry.message) }, 'skip')
+          )
             continue;
           entry.consumed = true;
           found.push(entry);
@@ -465,7 +481,7 @@ export class ScenarioRunner {
     return {
       assertions,
       message: `${found.length} · ${first!.address}${data.matchCorrelation && !port.correlates ? ' · any correlation ID' : ''}`,
-      data: { address: first!.address, payload: preview(first!.payload) },
+      data: { address: first!.address, payload: first!.payload },
     };
   }
 
@@ -483,25 +499,29 @@ export class ScenarioRunner {
       const port = this.deps.port(channelId);
       return this.deps.journal
         .entries({ channelId, ...(end === 'from' ? port.origin(side) : port.observation(side)) })
-        .filter((e) => globMatch(address, e.message.address))
+        .filter((e) => globMatch(address, e.message.address) && (end === 'to' || e.message.ts >= this.deps.since))
         .map((e) => ({ key: keyOf(e.message, key), ts: e.message.ts }))
         .sort((a, b) => a.ts - b.ts);
     };
-    const compare = () =>
+    const now = () => performance.timeOrigin + performance.now();
+    const compare = (until: number) =>
       checkIntegrity(
-        collect('from', data.fromChannelId, data.fromSide, data.fromAddress, data.fromKey),
+        collect('from', data.fromChannelId, data.fromSide, data.fromAddress, data.fromKey).filter((m) => m.ts <= until),
         collect('to', data.toChannelId, data.toSide, data.toAddress, data.toKey),
       );
     // Comparing is O(n), so it runs a few times a second rather than on every batch.
     const deadline = performance.now() + data.timeoutMs;
-    let result = compare();
+    let until = now();
+    let result = compare(until);
     while ((result.sent === 0 || result.missing.length > data.maxMissing) && performance.now() < deadline) {
       await this.sleep(150);
-      result = compare();
+      until = now();
+      result = compare(until);
     }
-    // Late duplicates arrive after the last expected message.
+    // Late duplicates arrive after the last expected message. What is sent meanwhile, for example by a
+    // generator, may still be on its way and is not part of this check.
     await this.sleep(Math.min(300, data.timeoutMs));
-    result = compare();
+    result = compare(until);
     const list = (keys: string[]) =>
       keys.length ? ` (${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ', …' : ''})` : '';
     const sorted = [...result.latencies].sort((a, b) => a - b);
@@ -579,10 +599,4 @@ function listItems(value: unknown, template: string): unknown[] {
 
 function messageScope(m: TraceMessage) {
   return { payload: m.payload, headers: m.headers, address: m.address, operation: m.operation, status: m.status };
-}
-
-/** Step details are stored per step, so a large body is cut there; the trace keeps more of it. */
-function preview(value: unknown): unknown {
-  const text = typeof value === 'string' ? value : JSON.stringify(value);
-  return text !== undefined && text.length > 4000 ? `${text.slice(0, 4000)}…` : value;
 }

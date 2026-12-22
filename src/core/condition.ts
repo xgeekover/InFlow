@@ -42,9 +42,10 @@ export function canonical(value: unknown): string {
 
 /**
  * What to do with a `{{name}}` on the right that does not exist: a check fails, a decision in the
- * flow stops the step, and a simulator rule reads it as empty, because state starts out empty.
+ * flow stops the step, a simulator rule reads it as empty, because state starts out empty, and a
+ * filter skips the message, because not every message has the same fields.
  */
-type Unknown = 'fail' | 'throw' | 'empty';
+type Unknown = 'fail' | 'throw' | 'empty' | 'skip';
 
 export function evaluateCondition(
   c: Condition,
@@ -112,17 +113,16 @@ export function evaluateGroup(group: ConditionGroup, scope: Scope, onUnknown: Un
   return group.all ? group.items.every(test) : group.items.some(test);
 }
 
-const clip = (s: string) => (s.length > 500 ? `${s.slice(0, 500)}…` : s);
-
+/** Values are given whole: they are masked before they are cut, or half a password could remain. */
 export function runAssertions(assertions: Assertion[], scope: Scope): AssertionResult[] {
   return assertions.map((a) => {
     const name = a.name || `${a.left} ${a.op} ${a.right}`.trim();
     try {
       const r = evaluateCondition(a, scope);
-      const actual = r.actual === undefined ? '(none)' : clip(toText(r.actual));
-      return { name, passed: r.passed, expected: clip(`${a.op} ${r.expected}`.trim()), actual };
+      const actual = r.actual === undefined ? '(none)' : toText(r.actual);
+      return { name, passed: r.passed, expected: `${a.op} ${r.expected}`.trim(), actual };
     } catch (e) {
-      return { name, passed: false, expected: clip(`${a.op} ${a.right}`), actual: `error: ${(e as Error).message}` };
+      return { name, passed: false, expected: `${a.op} ${a.right}`, actual: `error: ${(e as Error).message}` };
     }
   });
 }

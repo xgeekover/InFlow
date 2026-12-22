@@ -200,6 +200,7 @@ const ko = {
     invalidJson: 'JSON 형식이 아닙니다',
   },
   fault: {
+    copy: '사본',
     delay: '지연',
     drop: '유실',
     duplicate: '중복',
