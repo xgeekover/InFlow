@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import type { EntityKind, EntityOf } from '../../shared/model.ts';
 import { useLocale } from '../i18n/index.tsx';
 import { ApiError, call } from './api.ts';
-import { toast } from './store.ts';
+import { toast, useStore } from './store.ts';
 
 /** The same empty list every time, so effects that depend on it do not run on each render. */
 const NONE: never[] = [];
@@ -67,4 +68,25 @@ export function useRemove() {
     },
     onError: (e) => toast('bad', errorText(e)),
   });
+}
+
+/** Starts or stops something in the engine and shows the new state at once. */
+export function useAct() {
+  const client = useQueryClient();
+  const errorText = useErrorText();
+  const [busy, setBusy] = useState(false);
+  const act = async (what: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await what();
+      // The next regular look at everything is up to a second away.
+      useStore.setState({ monitor: await call('monitor.now', null) });
+      void client.invalidateQueries({ queryKey: ['runs'] });
+    } catch (e) {
+      toast('bad', errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { act, busy };
 }

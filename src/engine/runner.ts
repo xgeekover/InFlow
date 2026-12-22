@@ -17,6 +17,7 @@ import {
 } from '../core/template.ts';
 import type {
   AssertionResult,
+  ConditionGroup,
   ConfigRecord,
   Definitions,
   Environment,
@@ -393,7 +394,7 @@ export class ScenarioRunner {
       case 'expect':
         return this.expect(node, branch);
       case 'verify':
-        return this.verify(node);
+        return this.verify(node, branch);
       case 'assert':
         return Promise.resolve({ assertions: runAssertions(node.data.assertions, this.view(branch)) });
       case 'map': {
@@ -700,27 +701,34 @@ export class ScenarioRunner {
 
   // ---- verify ------------------------------------------------------------------------------
 
-  private async verify(node: NodeOf<'verify'>): Promise<Outcome> {
+  private async verify(node: NodeOf<'verify'>, branch: Branch): Promise<Outcome> {
     const { data } = node;
+    const view = this.view(branch);
     const collect = (
       end: 'from' | 'to',
       channelId: string,
       side: 'received' | 'emitted' | 'sent',
       address: string,
       key: string,
+      where: ConditionGroup,
     ): IntegrityItem[] => {
       const port = this.deps.port(channelId);
       return this.deps.journal
         .entries({ channelId, ...(end === 'from' ? port.origin(side) : port.observation(side)) })
         .filter((e) => globMatch(address, e.message.address) && (end === 'to' || e.message.ts >= this.deps.since))
+        .filter(
+          (e) => where.items.length === 0 || evaluateGroup(where, { ...view, ...messageScope(e.message) }, 'skip'),
+        )
         .map((e) => ({ key: keyOf(e.message, key), ts: e.message.ts }))
         .sort((a, b) => a.ts - b.ts);
     };
     const now = () => performance.timeOrigin + performance.now();
     const compare = (until: number) =>
       checkIntegrity(
-        collect('from', data.fromChannelId, data.fromSide, data.fromAddress, data.fromKey).filter((m) => m.ts <= until),
-        collect('to', data.toChannelId, data.toSide, data.toAddress, data.toKey),
+        collect('from', data.fromChannelId, data.fromSide, data.fromAddress, data.fromKey, data.fromWhere).filter(
+          (m) => m.ts <= until,
+        ),
+        collect('to', data.toChannelId, data.toSide, data.toAddress, data.toKey, data.toWhere),
       );
     // Comparing is O(n), so it runs a few times a second rather than on every batch.
     const deadline = performance.now() + data.timeoutMs;

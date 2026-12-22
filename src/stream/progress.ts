@@ -62,7 +62,10 @@ export class Progress {
       p.head++;
       this.moved.add(name);
     }
-    if (p.head > 1024 && p.head * 2 > p.places.length) p.places.splice(0, p.head), (p.head = 0);
+    if (p.head > 1024 && p.head * 2 > p.places.length) {
+      p.places.splice(0, p.head);
+      p.head = 0;
+    }
     if (this.open === 0) for (const w of this.idle.splice(0)) w();
   }
 

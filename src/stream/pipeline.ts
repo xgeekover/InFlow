@@ -428,7 +428,9 @@ export class PipelineRuntime {
     for (let i = 1; i < next.length; i++) event.token.hold();
     for (const id of next) {
       const w = this.step(event, this.index.nodes.get(id)!);
-      if (w) (waiting ??= []).push(w);
+      if (!w) continue;
+      waiting ??= [];
+      waiting.push(w);
     }
     return waiting ? (waiting.length === 1 ? waiting[0] : Promise.all(waiting).then(() => {})) : undefined;
   }

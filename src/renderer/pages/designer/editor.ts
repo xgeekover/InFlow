@@ -1,25 +1,39 @@
 import { useCallback, useMemo, useState } from 'react';
 import { newId } from '@/lib/utils.ts';
-import { OUTPUTS } from '../../../core/graph.ts';
+import { OUTPUTS, outputsOf } from '../../../core/graph.ts';
 import type { AdapterManifest } from '../../../core/port.ts';
-import { type Channel, type FlowEdge, FlowNode, type NodeKind, Scenario } from '../../../shared/model.ts';
+import {
+  type Channel,
+  type FlowEdge,
+  type FlowGraph,
+  FlowNode,
+  KINDS,
+  type NodeKind,
+  Pipeline,
+  Scenario,
+  Workflow,
+} from '../../../shared/model.ts';
 
 /** Stands in for a choice the user has not made yet; validation reports it. */
 export const UNSET = 'unset';
 
-interface History {
-  past: Scenario[];
-  now: Scenario;
-  future: Scenario[];
+/** Everything the designer can edit: a scenario, a workflow or a stream. */
+export type Flow = Scenario | Workflow | Pipeline;
+type HasGraph = { graph: FlowGraph };
+
+interface History<F> {
+  past: F[];
+  now: F;
+  future: F[];
   /** Edits with the same tag within a second are one undo step. */
   tag: string;
   at: number;
 }
 const LIMIT = 100;
 
-export function useScenarioEditor(initial: Scenario) {
-  const [h, setH] = useState<History>({ past: [], now: initial, future: [], tag: '', at: 0 });
-  const change = useCallback((make: (s: Scenario) => Scenario, tag = '') => {
+export function useFlowEditor<F extends HasGraph>(initial: F) {
+  const [h, setH] = useState<History<F>>({ past: [], now: initial, future: [], tag: '', at: 0 });
+  const change = useCallback((make: (s: F) => F, tag = '') => {
     const at = Date.now();
     setH((x) => {
       const now = make(x.now);
@@ -47,24 +61,22 @@ export function useScenarioEditor(initial: Scenario) {
     [],
   );
   return useMemo(
-    () => ({ scenario: h.now, change, undo, redo, canUndo: h.past.length > 0, canRedo: h.future.length > 0 }),
+    () => ({ flow: h.now, change, undo, redo, canUndo: h.past.length > 0, canRedo: h.future.length > 0 }),
     [h, change, undo, redo],
   );
 }
 
-export function emptyScenario(name: string): Scenario {
-  return Scenario.parse({
-    id: newId(),
-    name,
-    graph: {
-      nodes: [
-        { id: 'start', kind: 'start', data: {} },
-        { id: 'end', kind: 'end', y: 130, data: {} },
-      ],
-      edges: [{ id: newId(), source: 'start', target: 'end' }],
-    },
-  });
-}
+const EMPTY_STEPS = {
+  nodes: [
+    { id: 'start', kind: 'start', data: {} },
+    { id: 'end', kind: 'end', y: 130, data: {} },
+  ],
+  edges: [{ id: 'first', source: 'start', target: 'end' }],
+};
+export const emptyScenario = (name: string): Scenario => Scenario.parse({ id: newId(), name, graph: EMPTY_STEPS });
+export const emptyWorkflow = (name: string): Workflow => Workflow.parse({ id: newId(), name, graph: EMPTY_STEPS });
+export const emptyPipeline = (name: string): Pipeline =>
+  Pipeline.parse({ id: newId(), name, graph: { nodes: [], edges: [] } });
 
 /** A usable node with sensible defaults, pointing at the channel the user was just working with. */
 export function makeNode(
@@ -100,13 +112,13 @@ export function makeNode(
   return FlowNode.parse({ id: newId(), kind, x, y, data: data[kind] ?? {} });
 }
 
-export function addNode(s: Scenario, node: FlowNode, after: string | null): Scenario {
+export function addNode<F extends HasGraph>(s: F, node: FlowNode, after: string | null): F {
   const edges = [...s.graph.edges];
   const source = s.graph.nodes.find((n) => n.id === after);
-  if (source && node.kind !== 'start') {
+  if (source && !BEGINS.has(node.kind)) {
     const outputs = OUTPUTS[source.kind];
     const free = outputs.find(
-      (handle) => source.kind === 'fork' || !edges.some((e) => e.source === source.id && e.handle === handle),
+      (handle) => fansOut(source.kind) || !edges.some((e) => e.source === source.id && e.handle === handle),
     );
     if (free) edges.push(edgeOf(source.id, node.id, free));
     else if (outputs.length === 1) {
@@ -121,18 +133,24 @@ export function addNode(s: Scenario, node: FlowNode, after: string | null): Scen
 }
 const edgeOf = (source: string, target: string, handle: string): FlowEdge => ({ id: newId(), source, target, handle });
 
-/** One output leads to one place, except a fork, so a new line replaces the old one. */
-export function connect(s: Scenario, source: string, target: string, handle: string): Scenario {
+/** Nothing leads to them. */
+const BEGINS = new Set<NodeKind>(['start', 'source']);
+/** Every step of a stream hands its events to all that follow. */
+const fansOut = (kind: NodeKind) => kind === 'fork' || (KINDS.pipeline as readonly NodeKind[]).includes(kind);
+
+/** One output leads to one place, except a fork or in a stream, so a new line replaces the old one. */
+export function connect<F extends HasGraph>(s: F, source: string, target: string, handle: string): F {
   const from = s.graph.nodes.find((n) => n.id === source);
   const to = s.graph.nodes.find((n) => n.id === target);
-  if (!from || !to || to.kind === 'start' || source === target || !OUTPUTS[from.kind].includes(handle)) return s;
+  if (!from || !to || BEGINS.has(to.kind) || source === target || !outputsOf(from.kind).includes(handle)) return s;
   if (s.graph.edges.some((e) => e.source === source && e.target === target && e.handle === handle)) return s;
-  const kept =
-    from.kind === 'fork' ? s.graph.edges : s.graph.edges.filter((e) => e.source !== source || e.handle !== handle);
+  const kept = fansOut(from.kind)
+    ? s.graph.edges
+    : s.graph.edges.filter((e) => e.source !== source || e.handle !== handle);
   return { ...s, graph: { ...s.graph, edges: [...kept, edgeOf(source, target, handle)] } };
 }
 
-export function removeParts(s: Scenario, nodeIds: string[], edgeIds: string[]): Scenario {
+export function removeParts<F extends HasGraph>(s: F, nodeIds: string[], edgeIds: string[]): F {
   if (nodeIds.length === 0 && edgeIds.length === 0) return s;
   const nodes = new Set(nodeIds);
   let edges = s.graph.edges.filter((e) => !edgeIds.includes(e.id));
@@ -141,14 +159,14 @@ export function removeParts(s: Scenario, nodeIds: string[], edgeIds: string[]): 
     const node = s.graph.nodes.find((n) => n.id === id);
     if (!node) continue;
     const out = edges.filter((e) => e.source === id);
-    if (OUTPUTS[node.kind].length === 1 && node.kind !== 'fork' && out.length === 1 && !nodes.has(out[0]!.target))
+    if (OUTPUTS[node.kind].length === 1 && !fansOut(node.kind) && out.length === 1 && !nodes.has(out[0]!.target))
       edges = edges.map((e) => (e.target === id && !nodes.has(e.source) ? { ...e, target: out[0]!.target } : e));
     edges = edges.filter((e) => e.source !== id && e.target !== id);
   }
   return { ...s, graph: { nodes: s.graph.nodes.filter((n) => !nodes.has(n.id)), edges } };
 }
 
-export function duplicateNodes(s: Scenario, ids: string[]): { next: Scenario; ids: string[] } {
+export function duplicateNodes<F extends HasGraph>(s: F, ids: string[]): { next: F; ids: string[] } {
   const map = new Map<string, string>(ids.map((id) => [id, newId()]));
   const nodes = s.graph.nodes
     .filter((n) => map.has(n.id) && n.kind !== 'start')

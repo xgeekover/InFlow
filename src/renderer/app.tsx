@@ -1,25 +1,49 @@
-import { Boxes, Cable, Settings as Gear, History, Layers, Workflow, X } from 'lucide-react';
-import { Component, type ReactNode, useEffect } from 'react';
+import {
+  Activity,
+  Boxes,
+  Cable,
+  Factory,
+  FlaskConical,
+  Gauge,
+  Settings as Gear,
+  History,
+  Layers,
+  Waves,
+  Workflow,
+  X,
+} from 'lucide-react';
+import { Component, Fragment, type ReactNode, useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Confirm } from '@/components/confirm.tsx';
 import { LocaleProvider, useLocale } from '@/i18n/index.tsx';
 import { useSettings } from '@/lib/queries.ts';
-import { dismiss, type Page, useStore } from '@/lib/store.ts';
+import { dismiss, type Page, toast, useStore } from '@/lib/store.ts';
 import { cn } from '@/lib/utils.ts';
-import { DesignerPage } from '@/pages/designer/index.tsx';
+import { DesignerPage, PipelinePage, WorkflowPage } from '@/pages/designer/index.tsx';
 import { EnvironmentsPage } from '@/pages/environments.tsx';
 import { InterfacesPage } from '@/pages/interfaces.tsx';
+import { LinesPage } from '@/pages/lines.tsx';
+import { LoadsPage } from '@/pages/loads.tsx';
+import { MonitorPage } from '@/pages/monitor.tsx';
 import { RunsPage } from '@/pages/runs/index.tsx';
 import { SettingsPage } from '@/pages/settings.tsx';
 import { SystemsPage } from '@/pages/systems.tsx';
 
 const PAGES: Record<Page, [typeof Boxes, () => ReactNode]> = {
-  designer: [Workflow, DesignerPage],
+  monitor: [Activity, MonitorPage],
+  workflow: [Workflow, WorkflowPage],
+  pipeline: [Waves, PipelinePage],
+  designer: [FlaskConical, DesignerPage],
+  lines: [Factory, LinesPage],
+  loads: [Gauge, LoadsPage],
+  runs: [History, RunsPage],
   systems: [Boxes, SystemsPage],
   interfaces: [Cable, InterfacesPage],
   environments: [Layers, EnvironmentsPage],
-  runs: [History, RunsPage],
   settings: [Gear, SettingsPage],
 };
+
+const GROUPS: Partial<Record<Page, 'groupRun' | 'groupDefine'>> = { workflow: 'groupRun', systems: 'groupDefine' };
 
 export function App() {
   const settings = useSettings();
@@ -48,7 +72,25 @@ function Shell() {
   const { t } = useLocale();
   const page = useStore((s) => s.page);
   const host = useStore((s) => s.host);
-  const running = useStore((s) => s.run?.status === 'running');
+  /** How many of each are running, shown beside the page they belong to. */
+  const busy = useStore(
+    useShallow((s): Partial<Record<Page, number>> => {
+      const m = s.monitor;
+      return m
+        ? {
+            workflow: m.workflows.active,
+            pipeline: m.streams.length,
+            designer: m.scenarios.active,
+            lines: m.lines.length,
+            loads: m.loads.length,
+          }
+        : {};
+    }),
+  );
+  useEffect(
+    () => window.flowcraft.on('workflow.schedule', (e) => toast('bad', `${t.error.schedule}: ${e.error}`)),
+    [t],
+  );
   const pending = useStore((s) => s.pending);
   useEffect(() => {
     // The main process turns this into a question before the window closes.
@@ -61,29 +103,37 @@ function Shell() {
   const Current = PAGES[page][1];
   return (
     <div className="flex h-full">
-      <nav aria-label={t.app.name} className="flex w-44 shrink-0 flex-col gap-0.5 border-r bg-surface p-2">
+      <nav aria-label={t.app.name} className="flex w-48 shrink-0 flex-col gap-0.5 border-r bg-surface p-2">
         <div className="px-2 pt-1.5 pb-3 font-semibold text-sm leading-tight">{t.app.name}</div>
         {(Object.keys(PAGES) as Page[]).map((p) => {
           const Icon = PAGES[p][0];
           return (
-            <button
-              key={p}
-              type="button"
-              data-testid={`nav-${p}`}
-              aria-current={page === p ? 'page' : undefined}
-              onClick={() => page !== p && useStore.getState().go(p)}
-              className={cn(
-                'flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                page === p ? 'bg-primary/12 font-medium text-primary' : 'hover:bg-muted',
-                p === 'settings' && 'mt-auto',
-              )}
-            >
-              <Icon className="size-4" />
-              <span className="flex-1">{t.nav[p]}</span>
-              {p === 'runs' && running && (
-                <span className="size-2 animate-pulse rounded-full bg-busy" title={t.designer.running} />
-              )}
-            </button>
+            <Fragment key={p}>
+              {GROUPS[p] && <div className="px-2 pt-3 pb-1 text-muted-foreground text-xs">{t.nav[GROUPS[p]]}</div>}
+              <button
+                type="button"
+                data-testid={`nav-${p}`}
+                aria-current={page === p ? 'page' : undefined}
+                onClick={() => page !== p && useStore.getState().go(p)}
+                className={cn(
+                  'flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  page === p ? 'bg-primary/12 font-medium text-primary' : 'hover:bg-muted',
+                  p === 'settings' && 'mt-auto',
+                )}
+              >
+                <Icon className="size-4" />
+                <span className="flex-1">{t.nav[p]}</span>
+                {(busy[p] ?? 0) > 0 && (
+                  <span
+                    className="rounded bg-busy/12 px-1.5 text-busy text-xs tabular-nums"
+                    title={t.designer.running}
+                    data-testid={`busy-${p}`}
+                  >
+                    {busy[p]}
+                  </span>
+                )}
+              </button>
+            </Fragment>
           );
         })}
       </nav>

@@ -9,11 +9,14 @@ const ERRORS = { 1: 'illegal function', 2: 'illegal data address', 3: 'illegal d
 
 const u16 = (...values) => {
   const b = Buffer.alloc(values.length * 2);
-  values.forEach((v, i) => b.writeUInt16BE(v & 0xffff, i * 2));
+  values.forEach((v, i) => {
+    b.writeUInt16BE(v & 0xffff, i * 2);
+  });
   return b;
 };
 /** Transaction, protocol 0, length, unit, then the function and its data. */
-const frame = (transaction, unit, pdu) => Buffer.concat([u16(transaction, 0, pdu.length + 1), Buffer.from([unit]), pdu]);
+const frame = (transaction, unit, pdu) =>
+  Buffer.concat([u16(transaction, 0, pdu.length + 1), Buffer.from([unit]), pdu]);
 
 /** Calls `each` with every complete frame, however the network cut them up. */
 function frames(each) {
@@ -101,7 +104,8 @@ export default {
         const start = Number(op.address);
         if (!Number.isInteger(start) || start < 0) throw new Error(`Not a register: ${op.address}`);
         let pdu;
-        if (op.operation === 'read') pdu = Buffer.concat([Buffer.from([READ]), u16(start, Number(op.params.count ?? 1))]);
+        if (op.operation === 'read')
+          pdu = Buffer.concat([Buffer.from([READ]), u16(start, Number(op.params.count ?? 1))]);
         else {
           const values = registers(op.payload);
           pdu =
@@ -116,7 +120,12 @@ export default {
         }
         const answer = await ask(pdu, signal);
         if (answer[0] & 0x80)
-          return { status: `error ${answer[1]}`, headers: {}, payload: { error: ERRORS[answer[1]] ?? 'unknown' }, failed: true };
+          return {
+            status: `error ${answer[1]}`,
+            headers: {},
+            payload: { error: ERRORS[answer[1]] ?? 'unknown' },
+            failed: true,
+          };
         if (op.operation !== 'read') return { status: 'ok', headers: {}, payload: null };
         const values = [];
         for (let i = 2; i < 2 + answer[1]; i += 2) values.push(answer.readUInt16BE(i));

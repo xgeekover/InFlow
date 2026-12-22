@@ -1,6 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, FileSpreadsheet, FileText, Sparkles, Trash2 } from 'lucide-react';
+import { ChevronRight, FileSpreadsheet, FileText, RotateCcw, Sparkles, Trash2, Waypoints } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
+import { Figures, LineChart } from '@/components/chart.tsx';
 import { Confirm } from '@/components/confirm.tsx';
 import { JsonView } from '@/components/json-view.tsx';
 import { DetailHeader, ListItem, MasterDetail } from '@/components/master-detail.tsx';
@@ -8,14 +9,19 @@ import { MessageDetail, MessageList } from '@/components/message-list.tsx';
 import { RunBadge } from '@/components/run-badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Input } from '@/components/ui/input.tsx';
-import { Badge, Empty, Section, TabPanel, Tabs, Toggle } from '@/components/ui/misc.tsx';
+import { Badge, Empty, Field, Section, TabPanel, Tabs, Toggle } from '@/components/ui/misc.tsx';
+import { Select } from '@/components/ui/select.tsx';
 import { useLocale } from '@/i18n/index.tsx';
+import type { Locale } from '@/i18n/ko.ts';
 import { call } from '@/lib/api.ts';
+import { useDefinitions } from '@/lib/definitions.ts';
+import { usePastHistory } from '@/lib/monitor.ts';
 import { useErrorText, useSettings } from '@/lib/queries.ts';
 import { toast, useStore } from '@/lib/store.ts';
 import { cn, duration } from '@/lib/utils.ts';
 import type { RunSnapshot, StepRow, TraceRow } from '../../../shared/ipc.ts';
-import type { RunRecord } from '../../../shared/model.ts';
+import { metricLabel, metricValue } from '../../../shared/metric-names.ts';
+import { type Definitions, RUN_KINDS, type RunKind, type RunRecord } from '../../../shared/model.ts';
 import { toHops } from './flow.ts';
 
 const PAGE = 100;
@@ -24,12 +30,16 @@ const nextPage = <T extends { total: number; items: unknown[] }>(last: T, pages:
   return have < last.total ? have : undefined;
 };
 
+/** `everywhere` follows one correlation ID through all runs instead of showing one run. */
 export function RunsPage() {
   const { t, lang } = useLocale();
   const picked = useStore((s) => s.selectedRun);
+  const [kind, setKind] = useState<RunKind | ''>('');
+  const [everywhere, setEverywhere] = useState<string | null>(null);
   const runs = useInfiniteQuery({
-    queryKey: ['runs', 'list'],
-    queryFn: ({ pageParam }) => call('run.list', { limit: PAGE, offset: pageParam }),
+    queryKey: ['runs', 'list', kind],
+    queryFn: ({ pageParam }) => call('run.list', { limit: PAGE, offset: pageParam, ...(kind ? { kind } : {}) }),
+    placeholderData: keepPreviousData,
     initialPageParam: 0,
     getNextPageParam: nextPage,
   });
@@ -38,39 +48,62 @@ export function RunsPage() {
   return (
     <MasterDetail
       title={t.runs.title}
+      actions={
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label={t.runs.acrossEngines}
+          title={t.runs.acrossEngines}
+          onClick={() => setEverywhere('')}
+        >
+          <Waypoints />
+        </Button>
+      }
       list={
-        items.length === 0 ? (
-          <p className="p-3 text-muted-foreground text-sm">{t.runs.empty}</p>
-        ) : (
-          <>
-            {items.map((r) => (
-              <ListItem
-                key={r.id}
-                active={r.id === current?.id}
-                onClick={() => useStore.setState({ selectedRun: r.id })}
-                data-testid="run-item"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="truncate">{r.scenarioName}</div>
-                  <div className="truncate font-normal text-muted-foreground text-xs">
-                    {new Date(r.startedAt).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'medium' })} ·{' '}
-                    {t.mode[r.mode]}
-                  </div>
+        <>
+          <Select
+            aria-label={t.runs.kind}
+            className="mb-2 w-full"
+            value={kind}
+            onChange={(v) => setKind(v as RunKind)}
+            options={[
+              { value: '', label: t.common.all },
+              ...RUN_KINDS.map((k) => ({ value: k, label: t.runs.kinds[k] })),
+            ]}
+          />
+          {items.length === 0 && <p className="p-3 text-muted-foreground text-sm">{t.runs.empty}</p>}
+          {items.map((r) => (
+            <ListItem
+              key={r.id}
+              active={everywhere === null && r.id === current?.id}
+              onClick={() => {
+                setEverywhere(null);
+                useStore.setState({ selectedRun: r.id });
+              }}
+              data-testid="run-item"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="truncate">{r.scenarioName}</div>
+                <div className="truncate font-normal text-muted-foreground text-xs">
+                  {t.runs.kinds[r.kind]} ·{' '}
+                  {new Date(r.startedAt).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'medium' })}
                 </div>
-                <RunBadge status={r.status} />
-              </ListItem>
-            ))}
-            {runs.hasNextPage && (
-              <Button variant="ghost" className="w-full" onClick={() => void runs.fetchNextPage()}>
-                {t.common.more}
-              </Button>
-            )}
-          </>
-        )
+              </div>
+              <RunBadge status={r.status} />
+            </ListItem>
+          ))}
+          {runs.hasNextPage && (
+            <Button variant="ghost" className="w-full" onClick={() => void runs.fetchNextPage()}>
+              {t.common.more}
+            </Button>
+          )}
+        </>
       }
     >
-      {current || picked ? (
-        <RunDetail key={current?.id ?? picked} runId={(current?.id ?? picked)!} />
+      {everywhere !== null ? (
+        <Everywhere key={everywhere} start={everywhere} />
+      ) : current || picked ? (
+        <RunDetail key={current?.id ?? picked} runId={(current?.id ?? picked)!} onFollow={setEverywhere} />
       ) : (
         <Empty>{t.runs.choose}</Empty>
       )}
@@ -78,7 +111,7 @@ export function RunsPage() {
   );
 }
 
-function RunDetail({ runId }: { runId: string }) {
+function RunDetail({ runId, onFollow }: { runId: string; onFollow: (correlationId: string) => void }) {
   const { t, lang } = useLocale();
   const client = useQueryClient();
   const errorText = useErrorText();
@@ -87,13 +120,22 @@ function RunDetail({ runId }: { runId: string }) {
   const [removing, setRemoving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const { data } = useQuery({ queryKey: ['runs', 'one', runId], queryFn: () => call('run.get', { runId }) });
+  const retry = useMutation({
+    mutationFn: () => call('workflow.retry', { runId }),
+    onError: (e) => toast('bad', errorText(e)),
+    onSuccess: () => {
+      toast('ok', t.runs.retryDone);
+      return client.invalidateQueries({ queryKey: ['runs'] });
+    },
+  });
   const analyze = useMutation({
     mutationFn: () => call('ai.analyzeRun', { runId, language: lang }),
     onError: (e) => toast('bad', errorText(e)),
   });
   if (!data) return <Empty>{t.common.loading}</Empty>;
   const { run, snapshot } = data;
-  const live = run.status === 'running';
+  const live = run.status === 'running' || run.status === 'queued';
+  const hasSteps = run.kind === 'scenario' || run.kind === 'workflow';
 
   const save = async (format: 'html' | 'xlsx') => {
     setExporting(true);
@@ -115,6 +157,12 @@ function RunDetail({ runId }: { runId: string }) {
           </span>
         }
       >
+        {run.kind === 'workflow' && ['failed', 'aborted', 'cancelled'].includes(run.status) && (
+          <Button disabled={retry.isPending} onClick={() => retry.mutate()}>
+            <RotateCcw />
+            {t.runs.retryRun}
+          </Button>
+        )}
         {settings?.ai.enabled && !live && (
           <Button disabled={analyze.isPending} onClick={() => analyze.mutate()}>
             <Sparkles />
@@ -145,7 +193,7 @@ function RunDetail({ runId }: { runId: string }) {
         className="flex-1"
         tabs={[
           { value: 'overview', label: t.runs.overview },
-          { value: 'steps', label: t.runs.stepsTab },
+          ...(hasSteps ? [{ value: 'steps', label: t.runs.stepsTab }] : []),
           { value: 'flow', label: t.runs.flowTab },
           { value: 'messages', label: t.runs.messagesTab },
         ]}
@@ -157,7 +205,7 @@ function RunDetail({ runId }: { runId: string }) {
           <Steps runId={runId} live={live} />
         </TabPanel>
         <TabPanel value="flow" className="overflow-hidden">
-          <Flow runId={runId} snapshot={snapshot} live={live} />
+          <Flow runId={runId} snapshot={snapshot} live={live} onFollow={onFollow} />
         </TabPanel>
         <TabPanel value="messages" className="overflow-auto p-5">
           <Messages runId={runId} snapshot={snapshot} live={live} />
@@ -194,13 +242,25 @@ function Overview({
 }) {
   const { t, lang } = useLocale();
   const s = run.summary;
+  const metrics = Object.entries(s?.metrics ?? {});
+  const { data: children } = useQuery({
+    queryKey: ['runs', 'children', run.id],
+    queryFn: () => call('run.list', { origin: `run ${run.id}`, limit: 100 }),
+  });
   const facts: [string, ReactNode][] = [
-    [t.environments.title, `${run.environmentName} (${t.mode[run.mode]})`],
+    [t.runs.kind, t.runs.kinds[run.kind]],
+    [t.runs.startedBy, originText(run.origin, t.runs)],
+    [
+      t.environments.title,
+      run.environmentName.toLowerCase() === run.mode
+        ? t.mode[run.mode]
+        : `${run.environmentName} (${t.mode[run.mode]})`,
+    ],
     [t.runs.started, new Date(run.startedAt).toLocaleString(lang)],
     [t.runs.duration, run.finishedAt ? duration(run.finishedAt - run.startedAt) : '…'],
   ];
   return (
-    <div className="grid max-w-4xl gap-6">
+    <div className="grid max-w-5xl gap-6">
       <dl className="flex flex-wrap gap-x-10 gap-y-3">
         {facts.map(([k, v]) => (
           <div key={k}>
@@ -221,7 +281,39 @@ function Overview({
           <div className="whitespace-pre-wrap rounded-md border bg-surface p-3 text-sm">{analysis}</div>
         </Section>
       )}
-      {s && (
+      {metrics.length > 0 && (
+        <Section title={t.runs.figures}>
+          <div data-testid="figures">
+            <Figures
+              items={metrics.map(([k, v]) => [
+                metricLabel(k, lang),
+                metricValue(k, v),
+                v > 0 && ['dead', 'failed', 'lost', 'dropped'].includes(k) ? 'bad' : undefined,
+              ])}
+            />
+          </div>
+        </Section>
+      )}
+      <Curves run={run} />
+      {s?.output !== undefined && s.output !== null && s.output !== '' && (
+        <Section title={t.runs.output}>
+          <JsonView value={s.output} />
+        </Section>
+      )}
+      {children && children.items.length > 0 && (
+        <Section title={t.runs.children}>
+          <div className="grid gap-0.5" data-testid="children">
+            {children.items.map((c) => (
+              <ListItem key={c.id} active={false} onClick={() => useStore.setState({ selectedRun: c.id })}>
+                <span className="w-28 shrink-0 text-muted-foreground text-xs">{t.runs.kinds[c.kind]}</span>
+                <span className="min-w-0 flex-1 truncate">{c.scenarioName}</span>
+                <RunBadge status={c.status} />
+              </ListItem>
+            ))}
+          </div>
+        </Section>
+      )}
+      {s && s.steps.total > 0 && (
         <table className="w-fit text-sm tabular-nums [&_td]:py-1.5 [&_td]:pr-10 [&_th]:pr-10 [&_th]:text-left [&_th]:font-medium [&_th]:text-muted-foreground [&_tr]:border-b">
           <tbody>
             <tr>
@@ -282,6 +374,90 @@ function Overview({
         </div>
       </Section>
     </div>
+  );
+}
+
+const CURVES: Partial<Record<RunKind, string[]>> = {
+  pipeline: ['perSecond', 'lag', 'queue', 'p95', 'p99'],
+  load: ['perSecond', 'p95', 'p99', 'inFlight'],
+  line: ['finished', 'inside', 'down'],
+};
+/** How a stream, a line or a load test went over its time. */
+function Curves({ run }: { run: RunRecord }) {
+  const subject = `${run.kind}:${run.kind === 'load' ? run.id : run.scenarioId}`;
+  const names = CURVES[run.kind];
+  const points = usePastHistory(names ? subject : '', run.startedAt, run.finishedAt);
+  if (!names || points.length < 2) return null;
+  return (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-6" data-testid="curves">
+      {names.map((k) => (
+        <LineChart key={k} points={points} metric={k} />
+      ))}
+    </div>
+  );
+}
+function originText(origin: string, w: Locale['runs']): string {
+  const [who] = origin.split(' ');
+  return (
+    { user: w.byUser, app: w.byApp, schedule: w.bySchedule, run: w.byRun, stream: w.byStream, load: w.byLoad }[
+      who as 'user'
+    ] ?? origin
+  );
+}
+
+/** One correlation ID through workflows, streams, lines and tests alike. */
+function Everywhere({ start }: { start: string }) {
+  const { t } = useLocale();
+  const defs = useDefinitions();
+  const [id, setId] = useState(start);
+  const { data } = useQuery({
+    queryKey: ['runs', 'everywhere', id],
+    queryFn: () => call('trace.query', { correlationId: id.trim(), limit: 1000 }),
+    enabled: id.trim() !== '',
+    placeholderData: keepPreviousData,
+  });
+  const found = id.trim() === '' ? [] : (data?.items ?? []);
+  const runs = [...new Set(found.map((m) => m.runId))];
+  return (
+    <div className="grid gap-5 p-5" data-testid="everywhere">
+      <Field label={t.runs.acrossEngines} hint={t.runs.acrossHelp} className="max-w-xl">
+        {(field) => (
+          <Input
+            id={field}
+            className="font-mono"
+            placeholder="Correlation ID"
+            maxLength={200}
+            value={id}
+            onChange={(e) => setId(e.target.value)}
+          />
+        )}
+      </Field>
+      {found.length > 0 ? (
+        <>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-muted-foreground">
+              {t.runs.followed} {data!.total.toLocaleString()}
+            </span>
+            {runs.map((r) => (
+              <RunChip key={r} runId={r} />
+            ))}
+          </div>
+          <Sequence messages={found} defs={defs} />
+        </>
+      ) : (
+        <p className="text-muted-foreground text-sm">{t.common.empty}</p>
+      )}
+    </div>
+  );
+}
+function RunChip({ runId }: { runId: string }) {
+  const { t } = useLocale();
+  const { data } = useQuery({ queryKey: ['runs', 'one', runId], queryFn: () => call('run.get', { runId }) });
+  if (!data) return null;
+  return (
+    <Badge tone="primary">
+      {t.runs.kinds[data.run.kind]} · {data.run.scenarioName}
+    </Badge>
   );
 }
 
@@ -397,7 +573,17 @@ function StepLine({ step: s, open, onToggle }: { step: StepRow; open: boolean; o
   );
 }
 
-function Flow({ runId, snapshot, live }: { runId: string; snapshot: RunSnapshot; live: boolean }) {
+function Flow({
+  runId,
+  snapshot,
+  live,
+  onFollow,
+}: {
+  runId: string;
+  snapshot: RunSnapshot;
+  live: boolean;
+  onFollow: (correlationId: string) => void;
+}) {
   const { t } = useLocale();
   const { data: flows = [] } = useQuery({
     queryKey: ['runs', 'flows', runId],
@@ -431,7 +617,15 @@ function Flow({ runId, snapshot, live }: { runId: string; snapshot: RunSnapshot;
       </div>
       <div className="min-w-0 overflow-auto p-5">
         {data && data.items.length > 0 ? (
-          <Sequence messages={data.items} snapshot={snapshot} />
+          <>
+            {id && (
+              <Button size="sm" variant="ghost" className="mb-3" onClick={() => onFollow(id)}>
+                <Waypoints />
+                {t.runs.acrossEngines}
+              </Button>
+            )}
+            <Sequence messages={data.items} defs={snapshot.defs} />
+          </>
         ) : (
           <Empty>{t.common.empty}</Empty>
         )}
@@ -441,13 +635,13 @@ function Flow({ runId, snapshot, live }: { runId: string; snapshot: RunSnapshot;
 }
 
 /** The app on the left, one lane per system, time going down. */
-function Sequence({ messages, snapshot }: { messages: TraceRow[]; snapshot: RunSnapshot }) {
+function Sequence({ messages, defs }: { messages: TraceRow[]; defs: Pick<Definitions, 'systems' | 'channels'> }) {
   const { t } = useLocale();
   const [open, setOpen] = useState<number | null>(null);
   const hops = toHops(messages);
   const systems = [...new Set(hops.map((h) => h.systemId))];
-  const nameOf = (id: string) => snapshot.defs.systems.find((s) => s.id === id)?.name ?? '?';
-  const channelOf = (id: string) => snapshot.defs.channels.find((c) => c.id === id)?.name ?? '';
+  const nameOf = (id: string) => defs.systems.find((s) => s.id === id)?.name ?? '?';
+  const channelOf = (id: string) => defs.channels.find((c) => c.id === id)?.name ?? '';
   const lanes = systems.length + 1;
   const center = (lane: number) => ((lane + 0.5) / lanes) * 100;
   const t0 = hops[0]!.ts;

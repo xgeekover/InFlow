@@ -286,6 +286,9 @@ export const NODE_DATA = {
     toSide: z.enum(['received', 'emitted']).default('received'),
     /** Path of the key in each message. Empty uses the correlation ID. */
     fromKey: z.string().max(300).default(''),
+    /** Which messages count. Empty: all of them. */
+    fromWhere: ConditionGroup.default({ all: true, items: [] }),
+    toWhere: ConditionGroup.default({ all: true, items: [] }),
     toKey: z.string().max(300).default(''),
     maxMissing: z.number().int().min(0).default(0),
     maxDuplicates: z.number().int().min(0).default(0),

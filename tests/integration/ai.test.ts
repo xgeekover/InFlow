@@ -205,7 +205,7 @@ describe('AI assistant', () => {
     expect(sent).not.toContain('"verify"');
     text = stream('action');
     await expect(wb.invoke('ai.draft', { type: 'pipeline', prompt: 'x', language: 'ko' })).rejects.toThrow(
-      /does not belong/,
+      /could not be used/,
     );
   });
 

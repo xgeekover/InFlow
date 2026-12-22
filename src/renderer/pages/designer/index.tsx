@@ -29,12 +29,9 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { ConfirmRemove } from '@/components/confirm.tsx';
-import { KeyValues } from '@/components/key-values.tsx';
 import { RunBadge } from '@/components/run-badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
-import { Input, Textarea } from '@/components/ui/input.tsx';
-import { Badge, Dialog, Empty, Field, Section } from '@/components/ui/misc.tsx';
-import { NumberInput } from '@/components/ui/number.tsx';
+import { Badge, Empty } from '@/components/ui/misc.tsx';
 import { Select } from '@/components/ui/select.tsx';
 import { Welcome } from '@/components/welcome.tsx';
 import { useLocale } from '@/i18n/index.tsx';
@@ -42,48 +39,78 @@ import { ApiError, call } from '@/lib/api.ts';
 import { type Defs, useDefinitions } from '@/lib/definitions.ts';
 import { fingerprint } from '@/lib/draft.ts';
 import { useEntities, useErrorText, useSave, useSettings } from '@/lib/queries.ts';
-import { claimRun, leave, toast, useStore } from '@/lib/store.ts';
+import { claimRun, leave, type OpenKind, openRun, type RunView, show, toast, useRunOf, useStore } from '@/lib/store.ts';
 import { cn, duration, newId } from '@/lib/utils.ts';
 import type { GraphIssue } from '../../../core/graph.ts';
 import { EMPTY_ENVIRONMENT } from '../../../shared/defaults.ts';
-import type { FlowNode, NodeKind, Scenario } from '../../../shared/model.ts';
+import type { RequestInput } from '../../../shared/ipc.ts';
+import type { Channel, FlowNode, GraphType, NodeKind } from '../../../shared/model.ts';
+import { AiDraft } from './ai-draft.tsx';
 import { BackEdge } from './back-edge.tsx';
-import { addNode, connect, duplicateNodes, emptyScenario, makeNode, removeParts, useScenarioEditor } from './editor.ts';
+import { useDetail } from './detail.ts';
+import {
+  addNode,
+  connect,
+  duplicateNodes,
+  emptyPipeline,
+  emptyScenario,
+  emptyWorkflow,
+  type Flow,
+  makeNode,
+  removeParts,
+  useFlowEditor,
+} from './editor.ts';
 import { Inspector } from './inspector.tsx';
 import { autoLayout } from './layout.ts';
 import { DRAG_TYPE, Palette } from './palette.tsx';
+import { FlowProperties, parseInput } from './properties.tsx';
 import { StepNode, type StepNodeType } from './step-node.tsx';
+import { StreamControls, StreamLine, useStream } from './stream-controls.tsx';
 
 const NO_ISSUES: GraphIssue[] = [];
 /** Leaves room for the status line at the top. */
 const FIT = { maxZoom: 1, padding: { top: '56px', bottom: '24px', left: '24px', right: '24px' } } as const;
 const nodeTypes = { step: StepNode };
 const edgeTypes = { back: BackEdge };
-const NEEDS_CHANNEL: NodeKind[] = ['action', 'expect', 'fault', 'verify'];
+const NEEDS_CHANNEL: NodeKind[] = ['action', 'expect', 'fault', 'verify', 'source', 'sink'];
 
-export function DesignerPage() {
+const TYPES = {
+  scenario: { kind: 'scenarios', empty: emptyScenario, list: 'scenarios', fresh: 'newName' },
+  workflow: { kind: 'workflows', empty: emptyWorkflow, list: 'workflows', fresh: 'newWorkflow' },
+  pipeline: { kind: 'pipelines', empty: emptyPipeline, list: 'pipelines', fresh: 'newPipeline' },
+} as const satisfies Record<GraphType, { kind: OpenKind; empty: (name: string) => Flow; list: string; fresh: string }>;
+
+export const DesignerPage = () => <FlowPage key="scenario" type="scenario" />;
+export const WorkflowPage = () => <FlowPage key="workflow" type="workflow" />;
+export const PipelinePage = () => <FlowPage key="pipeline" type="pipeline" />;
+
+function FlowPage({ type }: { type: GraphType }) {
   const { t } = useLocale();
-  const { items: scenarios, loaded } = useEntities('scenarios');
+  const { kind, empty, fresh } = TYPES[type];
+  const { items, loaded } = useEntities(kind);
+  const flows: Flow[] = items;
   const defs = useDefinitions();
-  const scenarioId = useStore((s) => s.scenarioId);
+  const open = useStore((s) => s.open[kind]);
   const save = useSave();
-  const saved = scenarios.find((s) => s.id === scenarioId) ?? scenarios[0];
+  const saved = flows.find((s) => s.id === open) ?? flows[0];
 
   const create = async () => {
-    const s = emptyScenario(t.designer.newName);
-    if (defs.environments.length === 0)
+    const s = empty(t.designer[fresh]);
+    if (type === 'scenario' && defs.environments.length === 0)
       await save.mutateAsync({ kind: 'environments', value: EMPTY_ENVIRONMENT, quiet: true });
-    await save.mutateAsync({ kind: 'scenarios', value: s, quiet: true });
-    useStore.setState({ scenarioId: s.id });
+    await save.mutateAsync({ kind, value: s, quiet: true });
+    show(kind, s.id);
   };
   if (!loaded) return <Empty>{t.common.loading}</Empty>;
-  if (!saved) return <Welcome onCreate={create} />;
+  if (!saved)
+    return <Welcome sample={defs.systems.length === 0} action={t.designer[fresh]} onCreate={() => void create()} />;
   return (
     <ReactFlowProvider>
       <Editor
         key={saved.id}
+        type={type}
         saved={saved}
-        scenarios={scenarios}
+        flows={flows}
         defs={defs}
         onCreate={() => leave(() => void create())}
       />
@@ -91,63 +118,23 @@ export function DesignerPage() {
   );
 }
 
-/** One line under the title that says what the step does. */
-function useDetail(defs: Defs) {
-  const { t } = useLocale();
-  return (n: FlowNode): string => {
-    switch (n.kind) {
-      case 'action':
-        return [defs.channel(n.data.channelId)?.name ?? t.form.chooseChannel, n.data.address || n.data.operation]
-          .filter(Boolean)
-          .join(' · ');
-      case 'expect':
-        return [
-          defs.channel(n.data.channelId)?.name ?? t.form.chooseChannel,
-          n.data.count > 1 ? `×${n.data.count}` : '',
-          n.data.address,
-        ]
-          .filter(Boolean)
-          .join(' · ');
-      case 'fault':
-        return `${defs.channel(n.data.channelId)?.name ?? t.form.chooseChannel} · ${n.data.action === 'clear' ? t.form.clear : n.data.spec ? t.fault[n.data.spec.kind] : ''}`;
-      case 'verify':
-        return `${defs.channel(n.data.fromChannelId)?.name ?? '?'} → ${defs.channel(n.data.toChannelId)?.name ?? '?'}`;
-      case 'assert':
-        return n.data.assertions.map((a) => a.name || `${a.left} ${t.op[a.op]} ${a.right}`).join(', ');
-      case 'condition':
-        return n.data.when.items.map((a) => `${a.left} ${t.op[a.op]} ${a.right}`).join(', ');
-      case 'map':
-        return defs.mappings.find((m) => m.id === n.data.mappingId)?.name ?? '';
-      case 'set':
-        return Object.keys(n.data.values).join(', ');
-      case 'delay':
-        return duration(n.data.ms);
-      case 'loop':
-        return n.data.kind === 'count'
-          ? `×${n.data.count}${n.data.concurrency > 1 ? ` (${n.data.concurrency})` : ''}`
-          : n.data.kind === 'each'
-            ? n.data.list
-            : t.form.loopWhile;
-      default:
-        return '';
-    }
-  };
-}
-
 function Editor({
+  type,
   saved,
-  scenarios,
+  flows,
   defs,
   onCreate,
 }: {
-  saved: Scenario;
-  scenarios: Scenario[];
+  type: GraphType;
+  saved: Flow;
+  flows: Flow[];
   defs: Defs;
   onCreate: () => void;
 }) {
   const { t } = useLocale();
-  const editor = useScenarioEditor(saved);
-  const { scenario, change, undo, redo } = editor;
+  const { kind, list } = TYPES[type];
+  const editor = useFlowEditor<Flow>(saved);
+  const { flow: value, change, undo, redo } = editor;
   const [selected, setSelected] = useState<{ nodes: string[]; edges: string[] }>({ nodes: [], edges: [] });
   const [dialog, setDialog] = useState<'remove' | 'ai' | null>(null);
   const flow = useReactFlow();
@@ -160,42 +147,63 @@ function Editor({
   const errorText = useErrorText();
   const settings = useSettings();
   const chosenEnvironment = useStore((s) => s.environmentId);
+  const ownEnvironment = 'environmentId' in value ? value.environmentId : null;
   const environment =
-    defs.environments.find((e) => e.id === chosenEnvironment) ??
-    defs.environments.find((e) => e.mode === 'simulation') ??
-    defs.environments[0];
-  const run = useStore((s) => s.run);
-  const running = run?.status === 'running';
-  const mine = run?.scenarioId === saved.id ? run : null;
+    type !== 'scenario'
+      ? defs.environments.find((e) => e.id === ownEnvironment)
+      : (defs.environments.find((e) => e.id === chosenEnvironment) ??
+        defs.environments.find((e) => e.mode === 'simulation') ??
+        defs.environments[0]);
+  const mine = useRunOf(saved.id);
+  const running = mine?.status === 'running' || mine?.status === 'queued';
+  const watched = type === 'workflow' && running ? mine.runId : null;
+  useEffect(() => {
+    if (!watched) return;
+    void call('run.watch', { runId: watched });
+    return () => void call('run.watch', { runId: null });
+  }, [watched]);
+  const stream = useStream(saved.id);
+  const queues = stream?.queues;
+  const [input, setInputState] = useState(() => localStorage.getItem(`input:${saved.id}`) ?? '');
+  const setInput = (text: string) => {
+    localStorage.setItem(`input:${saved.id}`, text);
+    setInputState(text);
+  };
   const canvas = useRef<HTMLDivElement>(null);
   const lastChannel = useRef<string | null>(null);
   const detail = useDetail(defs);
 
-  const dirty = useMemo(() => fingerprint(scenario) !== fingerprint(saved), [scenario, saved]);
+  const dirty = useMemo(() => fingerprint(value) !== fingerprint(saved), [value, saved]);
   useEffect(() => {
     useStore.setState({ guard: () => dirty });
     return () => useStore.setState({ guard: null });
   }, [dirty]);
 
   // Checked by the engine itself, so the screen and a run never disagree.
-  const [settled, setSettled] = useState(scenario);
+  const names = [useEntities('workflows').items, useEntities('pipelines').items].map((x) => x.map((i) => i.id).join());
+  const [settled, setSettled] = useState(value);
   useEffect(() => {
-    const timer = setTimeout(() => setSettled(scenario), 250);
+    const timer = setTimeout(() => setSettled(value), 250);
     return () => clearTimeout(timer);
-  }, [scenario]);
+  }, [value]);
   const { data: issues = NO_ISSUES } = useQuery({
     // Refetched when a definition changes because `defs` is part of what is checked.
-    queryKey: ['validate', settled, environment, defs.channels, defs.schemas, defs.mappings],
-    queryFn: () => call('scenario.validate', { scenario: settled, environmentId: environment?.id ?? null }),
+    queryKey: ['validate', type, settled, environment, defs.channels, defs.schemas, defs.mappings, names],
+    queryFn: () =>
+      call('flow.validate', {
+        type,
+        value: settled,
+        environmentId: environment?.id ?? null,
+      } as RequestInput<'flow.validate'>),
     placeholderData: (previous) => previous,
     gcTime: 0,
   });
   const errors = issues.filter((i) => i.severity === 'error').length;
 
-  // React Flow keeps positions while dragging; the scenario gets them when the drag ends.
+  // React Flow keeps positions while dragging; the value gets them when the drag ends.
   const build = useCallback(
     (): StepNodeType[] =>
-      scenario.graph.nodes.map((n) => {
+      value.graph.nodes.map((n) => {
         const own = issues.filter((i) => i.nodeId === n.id);
         return {
           id: n.id,
@@ -207,10 +215,11 @@ function Editor({
             detail: detail(n),
             issue: own.some((i) => i.severity === 'error') ? 'error' : own.length > 0 ? 'warning' : null,
             progress: mine?.nodes[n.id] ?? null,
+            queue: queues?.[n.id] ?? null,
           },
         };
       }),
-    [scenario, issues, selected.nodes, detail, mine],
+    [value, issues, selected.nodes, detail, mine, queues],
   );
   const [nodes, setNodes] = useState<StepNodeType[]>(build);
   const dragging = useRef(false);
@@ -221,10 +230,10 @@ function Editor({
       const measured = new Map(old.map((n) => [n.id, n.measured]));
       return build().map((n) => ({ ...n, measured: measured.get(n.id) }));
     });
-  }, [scenario, issues, selected.nodes, mine, defs.channels, defs.mappings, t]);
+  }, [value, issues, selected.nodes, mine, queues, defs.channels, defs.mappings, names.join(), t]);
   const edges = useMemo<Edge[]>(() => {
-    const heights = new Map(scenario.graph.nodes.map((n) => [n.id, n.y]));
-    return scenario.graph.edges.map((e) => ({
+    const heights = new Map(value.graph.nodes.map((n) => [n.id, n.y]));
+    return value.graph.edges.map((e) => ({
       id: e.id,
       source: e.source,
       target: e.target,
@@ -232,10 +241,11 @@ function Editor({
       selected: selected.edges.includes(e.id),
       type: (heights.get(e.target) ?? 0) <= (heights.get(e.source) ?? 0) ? 'back' : 'smoothstep',
       pathOptions: { offset: 14, borderRadius: 6 },
-      animated: (mine?.nodes[e.target]?.running ?? 0) > 0,
+      animated: (mine?.nodes[e.target]?.running ?? 0) > 0 || stream?.state === 'running',
+      ...(e.handle === 'error' ? { style: { stroke: 'var(--bad)' } } : {}),
       markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
     }));
-  }, [scenario.graph, selected.edges, mine]);
+  }, [value.graph, selected.edges, mine, stream?.state]);
 
   const onNodesChange = (changes: NodeChangeset<StepNodeType>) => {
     setNodes((current) => changes.applyTo(current));
@@ -262,10 +272,18 @@ function Editor({
     }, 'move');
   };
 
-  const active = scenario.graph.nodes.find((n) => n.id === selected.nodes[0] && selected.nodes.length === 1);
+  const active = value.graph.nodes.find((n) => n.id === selected.nodes[0] && selected.nodes.length === 1);
   if (active && 'channelId' in active.data) lastChannel.current = active.data.channelId;
-  const pickChannel = () => defs.channel(lastChannel.current ?? '') ?? defs.channels[0];
-  const add = (kind: NodeKind, at?: { x: number; y: number }) => {
+  /** The channel of the step before, or the first one the new step can use. */
+  const pickChannel = (k: NodeKind) => {
+    const fits = (c: Channel) => {
+      const m = defs.manifests.find((x) => x.protocol === c.protocol);
+      return k === 'source' ? m?.source !== undefined : m?.operations.some((o) => o.actors.includes('peer')) === true;
+    };
+    const last = defs.channel(lastChannel.current ?? '');
+    return last && fits(last) ? last : (defs.channels.find(fits) ?? defs.channels[0]);
+  };
+  const add = (what: NodeKind, at?: { x: number; y: number }) => {
     const box = canvas.current!.getBoundingClientRect();
     const spot =
       at ??
@@ -273,8 +291,8 @@ function Editor({
         ? { x: active.x, y: active.y + 130 }
         : flow.screenToFlowPosition({ x: box.x + box.width / 2 - 100, y: box.y + box.height / 2 }));
     // Never on top of another node.
-    while (scenario.graph.nodes.some((n) => Math.abs(n.x - spot.x) < 200 && Math.abs(n.y - spot.y) < 80)) spot.x += 260;
-    const node = makeNode(kind, Math.round(spot.x), Math.round(spot.y), pickChannel(), defs.manifests);
+    while (value.graph.nodes.some((n) => Math.abs(n.x - spot.x) < 200 && Math.abs(n.y - spot.y) < 80)) spot.x += 260;
+    const node = makeNode(what, Math.round(spot.x), Math.round(spot.y), pickChannel(what), defs.manifests);
     change((s) => addNode(s, node, at ? null : (active?.id ?? null)));
     setSelected({ nodes: [node.id], edges: [] });
   };
@@ -283,19 +301,24 @@ function Editor({
     setSelected({ nodes: [], edges: [] });
   };
   const duplicate = () => {
-    const { next, ids } = duplicateNodes(scenario, selected.nodes);
+    const { next, ids } = duplicateNodes(value, selected.nodes);
     change(() => next);
     setSelected({ nodes: ids, edges: [] });
   };
   const store = async (quiet = false) => {
-    if (dirty) await save.mutateAsync({ kind: 'scenarios', value: scenario, quiet });
+    if (dirty) await save.mutateAsync({ kind, value, quiet });
   };
   const start = async () => {
-    if (!environment) return toast('bad', t.designer.noEnvironment);
+    if (type === 'scenario' && !environment) return toast('bad', t.designer.noEnvironment);
+    const values = parseInput(input);
+    if (type === 'workflow' && values === null) return toast('bad', t.designer.inputInvalid);
     try {
       await store(true);
-      const { runId } = await call('run.start', { scenarioId: saved.id, environmentId: environment.id });
-      claimRun(runId, saved.id);
+      const { runId } =
+        type === 'workflow'
+          ? await call('workflow.start', { workflowId: saved.id, input: values! })
+          : await call('run.start', { scenarioId: saved.id, environmentId: environment!.id });
+      void claimRun(runId, saved.id);
       void client.invalidateQueries({ queryKey: ['runs'] });
     } catch (e) {
       if (!(e instanceof ApiError) || e.code !== 'invalidInput') toast('bad', errorText(e));
@@ -334,25 +357,25 @@ function Editor({
     <div className="flex h-full flex-col">
       <div className="flex h-12 shrink-0 items-center gap-1.5 border-b bg-surface px-3">
         <Select
-          aria-label={t.designer.scenarios}
+          aria-label={t.designer[list]}
           className="w-64 font-medium"
           value={saved.id}
-          onChange={(id) => leave(() => useStore.setState({ scenarioId: id }))}
-          options={scenarios.map((s) => ({ value: s.id, label: s.name }))}
+          onChange={(id) => leave(() => show(kind, id))}
+          options={flows.map((s) => ({ value: s.id, label: s.name }))}
         />
-        <IconButton label={t.designer.create} onClick={onCreate}>
+        <IconButton label={t.designer[TYPES[type].fresh]} onClick={onCreate}>
           <Plus />
         </IconButton>
         <IconButton
           label={t.designer.copyName}
           onClick={async () => {
             const copy = {
-              ...structuredClone(scenario),
+              ...structuredClone(value),
               id: newId(),
-              name: `${scenario.name} (${t.designer.copyName})`.slice(0, 120),
+              name: `${value.name} (${t.designer.copyName})`.slice(0, 120),
             };
-            await save.mutateAsync({ kind: 'scenarios', value: copy, quiet: true });
-            leave(() => useStore.setState({ scenarioId: copy.id }));
+            await save.mutateAsync({ kind, value: copy, quiet: true });
+            leave(() => show(kind, copy.id));
           }}
         >
           <Copy />
@@ -387,41 +410,69 @@ function Editor({
         </Button>
         {dirty && <span className="text-warn text-xs">{t.common.unsaved}</span>}
         <div className="flex-1" />
-        {environment ? (
-          <>
-            <Badge tone="primary" className="font-mono">
-              {t.mode[environment.mode]}
-            </Badge>
-            <Select
-              aria-label={t.nav.environments}
-              className="w-48"
-              value={environment.id}
-              onChange={(id) => useStore.getState().set({ environmentId: id })}
-              options={defs.environments.map((e) => ({ value: e.id, label: e.name }))}
-            />
-          </>
-        ) : (
-          <span className="text-muted-foreground text-xs">{t.designer.noEnvironment}</span>
+        {environment && (
+          <Badge tone="primary" className="font-mono">
+            {t.mode[environment.mode]}
+          </Badge>
         )}
-        {running ? (
-          <Button variant="danger" className="border" onClick={() => void call('run.cancel', { runId: run.runId })}>
-            <Square />
-            {t.designer.stop}
-          </Button>
+        {type === 'scenario' && !environment ? (
+          <span className="text-muted-foreground text-xs">{t.designer.noEnvironment}</span>
         ) : (
-          <Button variant="primary" disabled={errors > 0 || !environment} onClick={() => void start()}>
-            <Play />
-            {t.designer.run}
-          </Button>
+          <Select
+            aria-label={t.nav.environments}
+            className="w-48"
+            value={environment?.id ?? ''}
+            onChange={(id) =>
+              type === 'scenario'
+                ? useStore.getState().set({ environmentId: id })
+                : change((f) => ({ ...f, environmentId: id || null }) as Flow)
+            }
+            options={[
+              ...(type === 'scenario' ? [] : [{ value: '', label: t.designer.noEnvironmentNeeded }]),
+              ...defs.environments.map((e) => ({ value: e.id, label: e.name })),
+            ]}
+          />
+        )}
+        {type === 'pipeline' ? (
+          <StreamControls
+            id={saved.id}
+            disabled={errors > 0}
+            nodes={value.graph.nodes}
+            beforeStart={() => store(true)}
+          />
+        ) : (
+          <>
+            {running && (
+              <Button
+                variant="danger"
+                className="border"
+                onClick={() => void call('run.cancel', { runId: mine.runId })}
+              >
+                <Square />
+                {t.designer.stop}
+              </Button>
+            )}
+            {(!running || type === 'workflow') && (
+              <Button
+                variant="primary"
+                disabled={errors > 0 || (type === 'scenario' && !environment)}
+                onClick={() => void start()}
+              >
+                <Play />
+                {t.designer.run}
+              </Button>
+            )}
+          </>
         )}
       </div>
 
       <div className="flex min-h-0 flex-1">
         <Palette
+          type={type}
           onAdd={(k) => add(k)}
           disabled={(k) =>
             (NEEDS_CHANNEL.includes(k) && defs.channels.length === 0) ||
-            (k === 'start' && scenario.graph.nodes.some((n) => n.kind === 'start'))
+            (k === 'start' && value.graph.nodes.some((n) => n.kind === 'start'))
           }
         />
         {/* biome-ignore lint/a11y/noStaticElementInteractions: drop target; the palette buttons do the same with a click */}
@@ -452,7 +503,7 @@ function Editor({
               if (picked.length > 0)
                 setSelected((s) => ({
                   ...s,
-                  edges: scenario.graph.edges
+                  edges: value.graph.edges
                     .map((e) => e.id)
                     .filter((id) => picked.find((c) => c.id === id)?.selected ?? s.edges.includes(id)),
                 }));
@@ -474,7 +525,7 @@ function Editor({
               nodeColor="var(--muted-foreground)"
             />
           </ReactFlow>
-          {scenario.graph.nodes.length === 0 && (
+          {value.graph.nodes.length === 0 && (
             <div className="pointer-events-none absolute inset-0 grid place-items-center text-muted-foreground">
               {t.designer.emptyCanvas}
             </div>
@@ -483,14 +534,17 @@ function Editor({
             issues={issues}
             errors={errors}
             run={mine}
+            stream={type === 'pipeline' ? saved.id : null}
             onPick={(id) => setSelected({ nodes: [id], edges: [] })}
-            nodes={scenario.graph.nodes}
+            nodes={value.graph.nodes}
           />
         </div>
         <aside className="w-80 shrink-0 overflow-auto border-l bg-surface">
           {active ? (
             <Inspector
               key={active.id}
+              type={type}
+              own={saved.id}
               node={active}
               defs={defs}
               issues={issues.filter((i) => i.nodeId === active.id)}
@@ -510,61 +564,19 @@ function Editor({
               }
             />
           ) : (
-            <div className="grid gap-4 p-4">
-              <h3 className="font-semibold">{t.designer.scenarioProperties}</h3>
-              <Field label={t.common.name} error={scenario.name.trim() === '' ? ' ' : undefined}>
-                {(id) => (
-                  <Input
-                    id={id}
-                    aria-invalid={scenario.name.trim() === ''}
-                    value={scenario.name}
-                    maxLength={120}
-                    onChange={(e) => change((s) => ({ ...s, name: e.target.value }), 'name')}
-                  />
-                )}
-              </Field>
-              <Field label={t.common.description}>
-                {(id) => (
-                  <Textarea
-                    id={id}
-                    className="font-sans text-sm"
-                    value={scenario.description}
-                    maxLength={4000}
-                    onChange={(e) => change((s) => ({ ...s, description: e.target.value }), 'description')}
-                  />
-                )}
-              </Field>
-              <Field label={t.designer.timeout}>
-                {(id) => (
-                  <NumberInput
-                    id={id}
-                    min={1000}
-                    max={86_400_000}
-                    value={scenario.timeoutMs}
-                    onChange={(timeoutMs) => change((s) => ({ ...s, timeoutMs }), 'timeout')}
-                  />
-                )}
-              </Field>
-              <Section title={t.designer.variables}>
-                <KeyValues
-                  value={scenario.variables}
-                  onChange={(variables) => change((s) => ({ ...s, variables }), 'variables')}
-                />
-              </Section>
-              <p className="text-muted-foreground text-xs">{t.designer.selectNode}</p>
-            </div>
+            <FlowProperties type={type} flow={value} change={change} input={input} onInput={setInput} />
           )}
         </aside>
       </div>
       <ConfirmRemove
         open={dialog === 'remove'}
         onClose={() => setDialog(null)}
-        kind="scenarios"
+        kind={kind}
         id={saved.id}
         name={saved.name}
-        onRemoved={() => useStore.setState({ scenarioId: null })}
+        onRemoved={() => show(kind, null)}
       />
-      {dialog === 'ai' && <AiDraft onClose={() => setDialog(null)} />}
+      {dialog === 'ai' && <AiDraft type={type} kind={kind} onClose={() => setDialog(null)} />}
     </div>
   );
 }
@@ -590,12 +602,15 @@ function StatusLine({
   issues,
   errors,
   run,
+  stream,
   nodes,
   onPick,
 }: {
   issues: GraphIssue[];
   errors: number;
-  run: import('@/lib/store.ts').RunView | null;
+  run: RunView | null;
+  /** ID of the stream that is edited. */
+  stream: string | null;
   nodes: FlowNode[];
   onPick: (id: string) => void;
 }) {
@@ -633,13 +648,14 @@ function StatusLine({
             <button
               type="button"
               className="font-medium text-primary underline-offset-2 hover:underline"
-              onClick={() => useStore.getState().go('runs', () => useStore.setState({ selectedRun: run.runId }))}
+              onClick={() => openRun(run.runId)}
             >
               {t.designer.openRun}
             </button>
           </div>
         )}
       </div>
+      {stream && <StreamLine id={stream} />}
       {run?.error && (
         <p className="rounded-md border border-bad bg-surface px-2.5 py-1.5 text-bad text-xs shadow-sm">{run.error}</p>
       )}
@@ -663,56 +679,5 @@ function StatusLine({
         </ul>
       )}
     </div>
-  );
-}
-
-function AiDraft({ onClose }: { onClose: () => void }) {
-  const { t, lang } = useLocale();
-  const [prompt, setPrompt] = useState('');
-  const [busy, setBusy] = useState(false);
-  const save = useSave();
-  const errorText = useErrorText();
-  const make = async () => {
-    setBusy(true);
-    try {
-      const { scenario } = await call('ai.draftScenario', { prompt, language: lang });
-      // Saved as a new scenario: a draft never replaces the user's own work and is not run by itself.
-      const placed = { ...scenario, graph: autoLayout(scenario.graph) };
-      await save.mutateAsync({ kind: 'scenarios', value: placed, quiet: true });
-      onClose();
-      leave(() => useStore.setState({ scenarioId: scenario.id }));
-    } catch (e) {
-      toast('bad', errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={t.designer.ai}
-      footer={
-        <>
-          <Button onClick={onClose}>{t.common.cancel}</Button>
-          <Button variant="primary" disabled={busy || prompt.trim() === ''} onClick={() => void make()}>
-            {busy ? t.designer.aiWorking : t.designer.aiMake}
-          </Button>
-        </>
-      }
-    >
-      <Field label={t.designer.aiPrompt} hint={t.designer.aiHint}>
-        {(id) => (
-          <Textarea
-            id={id}
-            rows={6}
-            maxLength={4000}
-            className="font-sans text-sm"
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-          />
-        )}
-      </Field>
-    </Dialog>
   );
 }

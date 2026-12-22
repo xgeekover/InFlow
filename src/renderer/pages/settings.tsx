@@ -1,16 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { SecretInput } from '@/components/config-form.tsx';
+import { Confirm } from '@/components/confirm.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Input } from '@/components/ui/input.tsx';
 import { Field, Section, Toggle } from '@/components/ui/misc.tsx';
+import { NumberInput } from '@/components/ui/number.tsx';
 import { Select } from '@/components/ui/select.tsx';
 import { useInstallSample } from '@/components/welcome.tsx';
 import { useLocale } from '@/i18n/index.tsx';
 import { call } from '@/lib/api.ts';
 import { useErrorText, useSettings } from '@/lib/queries.ts';
 import { toast } from '@/lib/store.ts';
-import type { AiSettings, Settings } from '../../shared/ipc.ts';
+import type { AiSettings, Limits, PluginInfo, Settings } from '../../shared/ipc.ts';
 
 export function SettingsPage() {
   const { t } = useLocale();
@@ -24,6 +27,13 @@ export function SettingsPage() {
   const set = async (changes: Partial<Settings>) => {
     try {
       client.setQueryData(['settings'], await call('settings.set', changes));
+    } catch (e) {
+      toast('bad', errorText(e));
+    }
+  };
+  const chooseFiles = async () => {
+    try {
+      client.setQueryData(['settings'], await call('files.choose', null));
     } catch (e) {
       toast('bad', errorText(e));
     }
@@ -78,6 +88,40 @@ export function SettingsPage() {
             <AiForm key={settings.ai.provider} value={settings.ai} onChange={(ai) => set({ ai })} />
           )}
         </Section>
+        <Section title={s.limits}>
+          <p className="text-muted-foreground text-sm">{s.limitsHelp}</p>
+          <div className="grid grid-cols-3 gap-4">
+            {LIMITS.map(([key, min, max]) => (
+              <Field key={key} label={s[key]}>
+                {(id) => (
+                  <NumberInput
+                    id={id}
+                    min={min}
+                    max={max}
+                    value={settings.limits[key]}
+                    onChange={(v) => void set({ limits: { ...settings.limits, [key]: v } })}
+                  />
+                )}
+              </Field>
+            ))}
+          </div>
+        </Section>
+        <Section title={s.files}>
+          <p className="text-muted-foreground text-sm">{s.filesHelp}</p>
+          <div className="flex items-center gap-3">
+            <span className="min-w-0 truncate font-mono text-xs">{settings.filesRoot || s.filesDefault}</span>
+            <Button onClick={() => void chooseFiles()}>{s.filesChoose}</Button>
+          </div>
+        </Section>
+        <Section title={t.nav.groupRun}>
+          <Toggle
+            label={s.background}
+            checked={settings.background}
+            onChange={(background) => void set({ background })}
+          />
+          <p className="text-muted-foreground text-xs">{s.backgroundHelp}</p>
+        </Section>
+        <Plugins />
         <Section title={s.sample}>
           <p className="text-muted-foreground text-sm">{s.sampleHelp}</p>
           <Button className="justify-self-start" onClick={() => void install()}>
@@ -86,6 +130,89 @@ export function SettingsPage() {
         </Section>
       </div>
     </div>
+  );
+}
+
+const LIMITS = [
+  ['scenarioRuns', 1, 20],
+  ['scenarioMemoryMb', 128, 16_384],
+  ['workflowRuns', 1, 1000],
+  ['workflowWorkers', 1, 16],
+  ['workflowMemoryMb', 128, 16_384],
+  ['pipelines', 1, 50],
+  ['lines', 1, 50],
+  ['keepRuns', 10, 1_000_000],
+  ['metricsDays', 1, 365],
+] as const satisfies readonly (readonly [keyof Limits, number, number])[];
+
+function Plugins() {
+  const { t } = useLocale();
+  const p = t.plugins;
+  const client = useQueryClient();
+  const errorText = useErrorText();
+  const [removing, setRemoving] = useState<PluginInfo | null>(null);
+  const { data = [] } = useQuery({ queryKey: ['plugins'], queryFn: () => call('plugin.list', null) });
+  const act = async (what: () => Promise<unknown>) => {
+    try {
+      await what();
+      await client.invalidateQueries({ queryKey: ['plugins'] });
+      await client.invalidateQueries({ queryKey: ['manifests'] });
+    } catch (e) {
+      toast('bad', errorText(e));
+    }
+  };
+  return (
+    <Section
+      title={p.title}
+      action={
+        <Button
+          size="sm"
+          onClick={() =>
+            void act(async () => {
+              if (await call('plugin.install', null)) toast('ok', p.installed);
+            })
+          }
+        >
+          {p.install}
+        </Button>
+      }
+    >
+      <p className="text-muted-foreground text-sm">{p.help}</p>
+      {data.length === 0 && <p className="text-muted-foreground text-sm">{p.empty}</p>}
+      {data.map((x) => (
+        <div key={x.name} className="flex items-start gap-3 rounded-md border p-3" data-testid="plugin">
+          <div className="min-w-0 flex-1 text-sm">
+            <div className="font-medium">
+              {x.label} <span className="font-mono font-normal text-muted-foreground text-xs">{x.version}</span>
+            </div>
+            <p className="text-muted-foreground text-xs">
+              {[x.description, x.author, x.operations.join(', ')].filter(Boolean).join(' · ')}
+            </p>
+            {x.problem && <p className="text-bad text-xs">{x.problem}</p>}
+          </div>
+          <Toggle
+            label={t.common.enabled}
+            checked={x.enabled}
+            onChange={(on) => void act(() => call('plugin.enable', { name: x.name, on }))}
+          />
+          <Button size="iconSm" variant="danger" aria-label={t.common.remove} onClick={() => setRemoving(x)}>
+            <Trash2 />
+          </Button>
+        </div>
+      ))}
+      <Confirm
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        title={removing?.label ?? ''}
+        text={p.confirm}
+        action={t.common.remove}
+        onConfirm={() => {
+          const { name } = removing!;
+          setRemoving(null);
+          void act(() => call('plugin.remove', { name }));
+        }}
+      />
+    </Section>
   );
 }
 

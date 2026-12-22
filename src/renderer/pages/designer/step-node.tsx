@@ -4,23 +4,36 @@ import {
   CheckCheck,
   CircleStop,
   Clock,
+  Combine,
+  CopyMinus,
+  Factory,
+  FileText,
+  Filter,
   Flag,
+  Gauge,
   GitBranch,
   ListChecks,
+  LogIn,
+  LogOut,
   type LucideIcon,
   MailSearch,
   Merge,
   Play,
   Repeat,
+  Rocket,
   Send,
+  Shuffle,
   Split,
+  Timer,
   Variable,
+  Waves,
+  Workflow,
   Zap,
 } from 'lucide-react';
 import { memo } from 'react';
 import { useLocale } from '@/i18n/index.tsx';
 import { cn, duration } from '@/lib/utils.ts';
-import { OUTPUTS } from '../../../core/graph.ts';
+import { FAILABLE, OUTPUTS } from '../../../core/graph.ts';
 import type { NodeProgress } from '../../../shared/ipc.ts';
 import type { FlowNode, NodeKind } from '../../../shared/model.ts';
 
@@ -39,6 +52,20 @@ export const NODE_ICONS: Record<NodeKind, LucideIcon> = {
   fork: Split,
   join: Merge,
   loop: Repeat,
+  file: FileText,
+  workflow: Workflow,
+  pipeline: Waves,
+  line: Factory,
+  load: Gauge,
+  source: LogIn,
+  filter: Filter,
+  transform: Shuffle,
+  route: GitBranch,
+  dedupe: CopyMinus,
+  window: Combine,
+  throttle: Timer,
+  sink: LogOut,
+  trigger: Rocket,
 };
 export const NODE_TINT: Record<NodeKind, string> = {
   start: 'text-muted-foreground',
@@ -55,6 +82,20 @@ export const NODE_TINT: Record<NodeKind, string> = {
   fork: 'text-warn',
   join: 'text-warn',
   loop: 'text-warn',
+  file: 'text-primary',
+  workflow: 'text-primary',
+  pipeline: 'text-primary',
+  line: 'text-primary',
+  load: 'text-warn',
+  source: 'text-primary',
+  filter: 'text-muted-foreground',
+  transform: 'text-busy',
+  route: 'text-warn',
+  dedupe: 'text-muted-foreground',
+  window: 'text-busy',
+  throttle: 'text-muted-foreground',
+  sink: 'text-primary',
+  trigger: 'text-primary',
 };
 
 export type StepData = {
@@ -62,13 +103,15 @@ export type StepData = {
   detail: string;
   issue: 'error' | 'warning' | null;
   progress: NodeProgress | null;
+  /** Events waiting in front of an output of a stream. */
+  queue: { size: number; peak: number; limit: number } | null;
   [key: string]: unknown;
 };
 export type StepNodeType = Node<StepData, 'step'>;
 
 export const StepNode = memo(function StepNode({ data, selected }: NodeProps<StepNodeType>) {
   const { t } = useLocale();
-  const { node, detail, issue, progress: p } = data;
+  const { node, detail, issue, progress: p, queue } = data;
   const Icon = NODE_ICONS[node.kind];
   const outputs = OUTPUTS[node.kind];
   const state = !p
@@ -101,7 +144,7 @@ export const StepNode = memo(function StepNode({ data, selected }: NodeProps<Ste
         state === 'ok' && !selected && 'border-ok',
       )}
     >
-      {node.kind !== 'start' && <Handle type="target" position={Position.Top} />}
+      {node.kind !== 'start' && node.kind !== 'source' && <Handle type="target" position={Position.Top} />}
       <div className="flex items-start gap-2 px-3 py-2">
         <Icon className={cn('mt-0.5 size-4 shrink-0', NODE_TINT[node.kind])} />
         <div className="min-w-0 flex-1">
@@ -140,6 +183,32 @@ export const StepNode = memo(function StepNode({ data, selected }: NodeProps<Ste
           </span>
           {state !== 'busy' && <span>{duration(p.lastMs)}</span>}
         </div>
+      )}
+      {queue && (
+        <div className="grid gap-1 border-t px-3 py-1.5" data-testid="queue">
+          <div className="flex justify-between font-mono text-[11px] text-muted-foreground tabular-nums">
+            <span>Queue</span>
+            <span>
+              {queue.size.toLocaleString()} / {queue.limit.toLocaleString()}
+            </span>
+          </div>
+          <div className="h-1 rounded-full bg-muted">
+            <div
+              className={cn('h-1 rounded-full', queue.size > queue.limit * 0.9 ? 'bg-warn' : 'bg-primary')}
+              style={{ width: `${Math.min(100, (queue.size / queue.limit) * 100)}%` }}
+            />
+          </div>
+        </div>
+      )}
+      {FAILABLE.includes(node.kind) && (
+        <Handle
+          id="error"
+          type="source"
+          position={Position.Right}
+          title={t.handle.error}
+          className="!border-bad"
+          data-testid="handle-error"
+        />
       )}
       {outputs.map((h, i) => (
         <Handle

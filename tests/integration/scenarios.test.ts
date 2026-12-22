@@ -237,8 +237,8 @@ describe('flowcraft', () => {
     it('runs without any server', async () => {
       w = await startControlPlane();
       const { scenarioIds } = await w.invoke('sample.install', null);
-      expect(scenarioIds).toHaveLength(3);
-      for (const id of ['smp-sc-flow', 'smp-sc-fault']) {
+      expect(scenarioIds).toHaveLength(4);
+      for (const id of ['smp-sc-flow', 'smp-sc-fault', 'smp-sc-factory']) {
         const r = await w.execute(id, 'smp-env-sim');
         expect({ id, error: r.error, problems: await problems(r.runId) }).toEqual({ id, error: '', problems: [] });
       }

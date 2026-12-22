@@ -55,7 +55,7 @@ test('a scenario built by hand: systems, virtual server, designer, branch, loop,
 }) => {
   const first = await launch(dataDir);
   let page = first.page;
-  await page.getByRole('button', { name: '빈 시나리오 만들기' }).click();
+  await page.getByRole('button', { name: '새 시나리오' }).click();
   await expect(page.getByTestId('node-end')).toBeVisible();
   await expect(page.getByTestId('add-action')).toBeDisabled();
 
@@ -150,7 +150,7 @@ test('unsaved work, language, theme and environment modes', async ({ desk: { pag
   await pick(page, '테마', '어둡게');
   await expect(page.locator('html')).toHaveClass(/dark/);
   await pick(page, '언어', 'English');
-  await expect(page.getByTestId('nav-designer')).toHaveText('Scenarios');
+  await expect(page.getByTestId('nav-designer')).toHaveText('E2E scenarios');
 });
 
 test('a typed password is part of what is saved, and closing asks about unsaved work', async ({ dataDir }) => {
