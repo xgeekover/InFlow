@@ -32,7 +32,7 @@ class Part {
   worker: Worker | null = null;
   rpc: Rpc | null = null;
   startedAt = 0;
-  /** Its start has succeeded. Until then whoever waits for the start hears about a failure. */
+  /** It has begun. Until then whoever waits for the start hears about a failure. */
   up = false;
   waits = 0;
   timer: NodeJS.Timeout | null = null;
@@ -66,12 +66,17 @@ export class DataPlane {
     this.jobs.set(job.id, running);
     try {
       // One after the other: the first one may prepare what the others build on.
-      for (const part of running.parts) await this.launch(running, part, job.again === true);
+      for (const part of running.parts) {
+        if (running.stopping) throw new AppError('workerStopped', 'It was stopped while it started');
+        await this.launch(running, part, job.again === true);
+      }
       // Nobody begins before all are there, or the work would be shared out again while it runs.
       await Promise.all(running.parts.map((p) => p.rpc!.call('begin')));
+      for (const p of running.parts) p.up = p.worker !== null;
+      if (running.parts.some((p) => !p.up)) throw new AppError('workerStopped', 'The worker stopped');
     } catch (e) {
       running.stopping = true;
-      this.jobs.delete(job.id);
+      if (this.jobs.get(job.id) === running) this.jobs.delete(job.id);
       await Promise.all(running.parts.map((p) => this.end(p)));
       throw e;
     }
@@ -113,7 +118,6 @@ export class DataPlane {
     worker.on('exit', (code) => gone(new Error(`exit code ${code}`)));
     try {
       await rpc.call('start');
-      part.up = true;
     } catch (e) {
       await this.end(part);
       throw e;
@@ -133,12 +137,17 @@ export class DataPlane {
     part.timer = setTimeout(() => {
       part.timer = null;
       this.launch(running, part, true)
-        .then(() => part.rpc?.call('begin'))
+        .then(() => part.rpc!.call('begin'))
         .then(
           () => {
-            if (!running.stopping) this.events.state(job.id, 'running', '', running.restarts);
+            part.up = part.worker !== null;
+            if (running.stopping) return this.end(part);
+            if (part.up) this.events.state(job.id, 'running', '', running.restarts);
+            else this.crashed(running, part, 'The worker stopped');
           },
-          (e) => {
+          // Until it has begun nobody else hears of its end, so it is counted once, here.
+          async (e) => {
+            await this.end(part);
             if (!running.stopping) this.crashed(running, part, (e as Error).message);
           },
         );

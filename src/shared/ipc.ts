@@ -108,6 +108,9 @@ export const SettingsPatch = z.object({
   background: z.boolean().optional(),
 });
 
+/** The key of saved workflow states lies among the passwords and is not for the UI to change. */
+const SecretId = Id.refine((id) => id !== 'state-key');
+
 export const REQUESTS = {
   'catalog.manifests': z.null(),
   'entity.list': z.object({ kind: Kind }),
@@ -163,8 +166,12 @@ export const REQUESTS = {
   'trace.flows': z.object({ runId: Id, limit: z.number().int().min(1).max(1000).default(200) }),
   'trace.live': z.null(),
   'report.export': z.object({ runId: Id, format: z.enum(['html', 'xlsx']), language: z.enum(['ko', 'en']) }),
-  'secret.save': z.object({ id: Id.nullable(), label: z.string().max(200), value: z.string().min(1).max(100_000) }),
-  'secret.remove': z.object({ id: Id }),
+  'secret.save': z.object({
+    id: SecretId.nullable(),
+    label: z.string().max(200),
+    value: z.string().min(1).max(100_000),
+  }),
+  'secret.remove': z.object({ id: SecretId }),
   'secret.status': z.null(),
   'settings.get': z.null(),
   'settings.set': SettingsPatch,

@@ -134,13 +134,15 @@ class OpcUaClient implements Endpoint {
           started.add(index);
           return;
         }
-        void this.ctx.receive({
-          operation: 'change',
-          address: nodes[index]!,
-          headers: {},
-          payload: describe(value),
-          status: value.statusCode.name,
-        });
+        this.ctx
+          .receive({
+            operation: 'change',
+            address: nodes[index]!,
+            headers: {},
+            payload: describe(value),
+            status: value.statusCode.name,
+          })
+          .catch(() => {});
       });
     });
     // Changes made before the first value arrives would be taken for the starting value.
@@ -279,12 +281,14 @@ class OpcUaSimulator implements Endpoint {
           // Called for every write by a client, even when the value does not change.
           set: (written: Variant) => {
             current = written;
-            void this.ctx.receive({
-              operation: 'write',
-              address: nodeId,
-              headers: {},
-              payload: { value: fromVariant(written), dataType: DataTypes[written.dataType] },
-            });
+            this.ctx
+              .receive({
+                operation: 'write',
+                address: nodeId,
+                headers: {},
+                payload: { value: fromVariant(written), dataType: DataTypes[written.dataType] },
+              })
+              .catch(() => {});
             return StatusCodes.Good;
           },
         },

@@ -144,7 +144,10 @@ export class Loads {
     } catch (e) {
       this.active.delete(test.id);
       await this.data.stop(idOf(test.id), null, 1000).catch(() => {});
-      await run.close('failed', (e as Error).message, {});
+      const cancelled = active.error === 'cancelled';
+      await run.close(cancelled ? 'cancelled' : 'failed', cancelled ? '' : (e as Error).message, {});
+      // Somebody may have asked to stop it meanwhile and wait for that.
+      settle(this.figures(active));
       throw e instanceof AppError ? e : new AppError('startFailed', (e as Error).message);
     }
     void over.then(async () => {

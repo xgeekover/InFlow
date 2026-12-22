@@ -4,12 +4,16 @@ import type { EventName, Events, ProcessView } from '../shared/ipc.ts';
 import { AppError, Rpc } from '../shared/rpc.ts';
 import { ControlPlane } from './control-plane.ts';
 import { DataClient } from './data-client.ts';
+import { RemoteSpawner } from './exec-spawn.ts';
+import { adoptOldDatabase } from './storage/legacy.ts';
 import { startStorage } from './storage-client.ts';
 
-/** Entry of the engine process. Main starts it with the data directory as the only argument. */
+/** Entry of the engine process. Main gives it the data directory and where version 1 kept its data. */
 const dataDir = process.argv[2]!;
+const oldDatabase = process.argv[3];
 const port = process.parentPort;
 
+if (oldDatabase) adoptOldDatabase(join(dataDir, 'flowcraft.db'), oldDatabase);
 const { storage, stop } = startStorage(join(dataDir, 'flowcraft.db'), (reason) => {
   // Nothing can be saved any more, so Main restarts this process.
   console.error(`storage stopped: ${reason}`);
@@ -38,6 +42,7 @@ const rpc: Rpc = new Rpc(
 );
 
 let data!: DataClient;
+const runs = new RemoteSpawner();
 const plane = new ControlPlane({
   storage,
   manifests: MANIFESTS,
@@ -49,17 +54,19 @@ const plane = new ControlPlane({
     data = new DataClient(events);
     return data;
   },
+  spawn: runs.spawn,
   dataDir,
 });
 
 rpc.on<ProcessView[]>('processes', (processes) => plane.setProcesses(processes));
 port.on('message', (e) => {
   const [line] = e.ports;
-  // A new line to the data process, at the start and after it had to be started again.
+  // A new line to one of the processes beside, at the start and after it had to be started again.
   if (line) {
-    const receive = data.attach({ postMessage: (m) => line.postMessage(m) }, line);
+    const other = e.data === 'data' ? data : runs;
+    const receive = other.attach({ postMessage: (m) => line.postMessage(m) }, line);
     line.on('message', (m) => receive(m.data));
-    line.on('close', () => data.detach(line));
+    line.on('close', () => other.detach(line));
     line.start();
   } else rpc.receive(e.data);
 });

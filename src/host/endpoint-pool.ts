@@ -260,6 +260,17 @@ export class EndpointPool {
     );
     return { config, secrets };
   }
+  /** So that saved passwords are hidden before anything connects with them. */
+  async learnSecrets(channels: Channel[]): Promise<void> {
+    const text = JSON.stringify(channels);
+    const ids = new Set([...text.matchAll(/"\$secret":"([^"]+)"/g)].map((m) => m[1]!));
+    for (const id of ids)
+      await this.deps.resolveSecrets([id]).then(
+        (values) => this.masker.add(Object.values(values), []),
+        // One that is not on this PC cannot appear in anything it wrote either.
+        () => {},
+      );
+  }
 }
 
 /** Two users can share a connection when everything that shapes it is the same. */

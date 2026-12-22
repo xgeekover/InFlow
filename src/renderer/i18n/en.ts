@@ -681,7 +681,8 @@ const en: Locale = {
     process: {
       main: 'App',
       ui: 'Window',
-      engine: 'Workflow engine',
+      engine: 'Control engine',
+      runs: 'Scenarios and workflows',
       data: 'Stream engine',
       other: 'Other',
     } as Record<string, string>,

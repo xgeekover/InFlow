@@ -17,18 +17,37 @@ import iconv from 'iconv-lite';
 import { formatCsv, fromRows, parseCsv, toRows } from '../core/csv.ts';
 import { globMatch } from '../core/glob.ts';
 import type { FileRequest } from '../engine/services.ts';
+import { type LockFiles, Locks } from './locks.ts';
 
 const MAX_READ = 100 * 1024 * 1024;
 const MAX_LIST = 10_000;
 /** A workbook is unpacked in memory, so it has to stay well below a text file. */
 const MAX_WORKBOOK = 20 * 1024 * 1024;
 
+const alone = new Locks();
+
 /** Files of workflows. Nothing outside the chosen folder can be reached, not even through a link. */
 export class FileStore {
   private readonly root: string;
+  private readonly maxParsed: number;
+  private readonly lock: LockFiles;
 
-  constructor(root: string) {
+  /** `maxParsed` limits files that are taken apart into rows and values. Plain text may be larger. */
+  constructor(root: string, maxParsed = MAX_READ, lock: LockFiles = (paths) => alone.take(paths)) {
     this.root = root;
+    this.maxParsed = maxParsed;
+    this.lock = lock;
+  }
+  /** Changes of the same file wait for each other, or the rows of one would replace those of another. */
+  private async locked<T>(paths: string[], work: () => Promise<T>): Promise<T> {
+    // Systems that do not tell upper from lower case have one file for both.
+    const names = process.platform === 'linux' ? paths : paths.map((p) => p.toLowerCase());
+    const release = await this.lock([...new Set(names)]);
+    try {
+      return await work();
+    } finally {
+      release();
+    }
   }
 
   /** The real place of a path, which must lie inside the folder. */
@@ -87,9 +106,10 @@ export class FileStore {
       case 'read':
         return this.read(await this.place(r.path), r);
       case 'write':
-        return this.write(await this.place(r.path), r);
-      case 'append':
-        return this.append(await this.place(r.path), r);
+      case 'append': {
+        const path = await this.place(r.path);
+        return this.locked([path], () => (r.operation === 'write' ? this.write(path, r) : this.append(path, r)));
+      }
       case 'exists': {
         const found = await stat(await this.place(r.path)).catch(() => null);
         return { exists: found !== null, size: found?.size ?? 0 };
@@ -100,15 +120,16 @@ export class FileStore {
       case 'move': {
         const [from, to] = [await this.place(r.path), await this.place(r.target)];
         await mkdir(dirname(to), { recursive: true });
-        if (r.operation === 'copy') await copyFile(from, to, constants.COPYFILE_FICLONE);
-        else await rename(from, to);
+        await this.locked([from, to], () =>
+          r.operation === 'copy' ? copyFile(from, to, constants.COPYFILE_FICLONE) : rename(from, to),
+        );
         return { path: r.target };
       }
       case 'delete': {
         const path = await this.place(r.path);
         // Only files: a mistake in a template must not empty a whole folder.
         if ((await stat(path)).isDirectory()) throw new Error(`The path is a folder: ${r.path}`);
-        await rm(path);
+        await this.locked([path], () => rm(path));
         return { path: r.path };
       }
     }
@@ -116,11 +137,21 @@ export class FileStore {
 
   private async read(path: string, r: FileRequest): Promise<unknown> {
     const { size } = await stat(path);
-    const limit = r.format === 'xlsx' ? MAX_WORKBOOK : MAX_READ;
-    if (size > limit) throw new Error(`The file is larger than ${limit / 1024 / 1024} MB: ${r.path}`);
+    const most = r.format === 'xlsx' ? MAX_WORKBOOK : MAX_READ;
+    const limit = r.format === 'text' ? most : Math.min(most, this.maxParsed);
+    if (size > limit)
+      throw new Error(
+        `The file is larger than ${Math.floor(limit / 1024 / 1024)} MB, which is all that ${
+          limit < most ? 'the memory set for workflows allows' : 'can be read'
+        }: ${r.path}`,
+      );
     if (r.format === 'xlsx') {
       const { readSheet } = await import('read-excel-file/node');
-      return fromRows((await readSheet(path)) as unknown[][], r.header);
+      const rows = (await readSheet(path)) as unknown[][];
+      return fromRows(
+        rows.map((row) => row.map((v) => (v instanceof Date ? v.toISOString() : v))),
+        r.header,
+      );
     }
     const text = decode(await readFile(path), r.encoding);
     if (r.format === 'json') return JSON.parse(text);
@@ -128,13 +159,13 @@ export class FileStore {
     return text;
   }
 
-  private async write(path: string, r: FileRequest): Promise<unknown> {
+  private async write(path: string, r: FileRequest, book?: Book): Promise<unknown> {
     await mkdir(dirname(path), { recursive: true });
     // Written beside it and moved into place, so nobody ever reads half a file.
     const part = `${path}.${process.pid}-${Math.random().toString(36).slice(2)}.part`;
     let rows = 0;
     try {
-      if (r.format === 'xlsx') rows = await writeWorkbook(part, r);
+      if (r.format === 'xlsx') rows = await writeWorkbook(part, book ?? newBook(r));
       else {
         const made = encodeContent(r);
         rows = made.rows;
@@ -156,17 +187,16 @@ export class FileStore {
     if (!existing || existing.size === 0) return this.write(path, r);
     if (r.format === 'json') throw new Error('JSON files cannot be added to. Write the whole file.');
     if (r.format === 'xlsx') {
-      const before = (await this.read(path, r)) as unknown[];
-      const added = Array.isArray(r.content) ? r.content : [r.content];
-      return this.write(path, { ...r, content: [...before, ...added] });
+      if (existing.size > MAX_WORKBOOK)
+        throw new Error(`The file is larger than ${MAX_WORKBOOK / 1024 / 1024} MB: ${r.path}`);
+      return this.write(path, r, await longerBook(path, r));
     }
     let columns: string[] = [];
-    if (r.format === 'csv' && r.header) {
-      const text = decode(await head(path), r.encoding);
-      columns = parseCsv(`${text.split(/\r?\n/, 1)[0]!}\n`, r.delimiter)[0] ?? [];
-    }
+    if (r.format === 'csv' && r.header) columns = firstRow(decode(await head(path), r.encoding), r.delimiter);
     const made = encodeContent(r, columns);
-    await appendFile(path, made.bytes);
+    // Other programs often leave out the end of the last line, and a row must not become part of it.
+    const open = r.format === 'csv' && !(await endsLine(path, existing.size));
+    await appendFile(path, open ? Buffer.concat([Buffer.from('\r\n'), made.bytes]) : made.bytes);
     return { path: r.path, rows: made.rows, size: (await stat(path)).size };
   }
 
@@ -210,6 +240,23 @@ async function isLink(path: string): Promise<boolean> {
     () => false,
   );
 }
+/** A quoted name may contain a line break, but the end of what was read may be in the middle of a row. */
+function firstRow(text: string, delimiter: string): string[] {
+  try {
+    return parseCsv(text, delimiter)[0] ?? [];
+  } catch {
+    return parseCsv(`${text.split(/\r?\n/, 1)[0]!}\n`, delimiter)[0] ?? [];
+  }
+}
+async function endsLine(path: string, size: number): Promise<boolean> {
+  const file = await open(path, 'r');
+  try {
+    const { buffer } = await file.read(Buffer.alloc(1), 0, 1, size - 1);
+    return buffer[0] === 0x0a || buffer[0] === 0x0d;
+  } finally {
+    await file.close();
+  }
+}
 async function head(path: string): Promise<Buffer> {
   const file = await open(path, 'r');
   try {
@@ -236,23 +283,72 @@ function encodeContent(r: FileRequest, columns?: string[]): { bytes: Buffer; row
     text = formatCsv(named && !columns ? [table.columns, ...table.rows] : table.rows, r.delimiter);
   } else if (r.format === 'json') text = `${JSON.stringify(r.content ?? null, null, 2)}\n`;
   else text = typeof r.content === 'string' ? r.content : (JSON.stringify(r.content) ?? '');
-  if (r.encoding === 'euc-kr') return { bytes: iconv.encode(text, 'cp949'), rows };
+  if (r.encoding === 'euc-kr') {
+    const bytes = iconv.encode(text, 'cp949');
+    if (iconv.decode(bytes, 'cp949') !== text)
+      throw new Error('The content has characters that EUC-KR does not have. Use UTF-8 for this file.');
+    return { bytes, rows };
+  }
   return { bytes: Buffer.from(r.encoding === 'utf8bom' && !columns ? `\ufeff${text}` : text), rows };
 }
 
-async function writeWorkbook(path: string, r: FileRequest): Promise<number> {
-  const { default: write } = await import('write-excel-file/node');
+interface Book {
+  sheet: string;
+  rows: ({ value: unknown; type?: unknown; format?: string; fontWeight?: 'bold' } | null)[][];
+  /** How many of the rows are new. */
+  added: number;
+}
+const cell = (v: unknown) => {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number' && Number.isFinite(v)) return { type: Number, value: v };
+  if (typeof v === 'boolean') return { type: Boolean, value: v };
+  // Always as text, so a value that begins with `=` never becomes a formula.
+  return { type: String, value: (typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 32_000) };
+};
+const title = (name: string) => ({ type: String, value: name, fontWeight: 'bold' as const });
+
+function newBook(r: FileRequest): Book {
   const table = toRows(r.content);
-  const cell = (v: unknown) => {
-    if (v === null || v === undefined || v === '') return null;
-    if (typeof v === 'number' && Number.isFinite(v)) return { type: Number, value: v };
-    if (typeof v === 'boolean') return { type: Boolean, value: v };
-    // Always as text, so a value that begins with `=` never becomes a formula.
-    return { type: String, value: (typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 32_000) };
-  };
   const rows = table.rows.map((row) => row.map(cell));
   const header = r.header && table.columns.length > 0;
-  const all = header ? [table.columns.map((c) => ({ type: String, value: c, fontWeight: 'bold' })), ...rows] : rows;
-  await write([{ data: all as never, sheet: 'Sheet1' }]).toFile(path);
-  return rows.length;
+  return {
+    sheet: 'Sheet1',
+    rows: header ? [table.columns.map(title), ...rows] : rows,
+    added: rows.length,
+  };
+}
+/** What is there already is written again, so only a book that loses nothing by that is taken. */
+async function longerBook(path: string, r: FileRequest): Promise<Book> {
+  const { default: readBook } = await import('read-excel-file/node');
+  const sheets = await readBook(path, { detailed: true });
+  const [first] = sheets;
+  if (!first || sheets.length > 1)
+    throw new Error('Rows can only be added to a workbook with a single sheet. Write to a file of its own.');
+  if (first.mergedCells.length > 0 || (await hasFormulas(path)))
+    throw new Error('The workbook has formulas or merged cells, which would be lost. Write to a file of its own.');
+  const before = first.cells.map((row, i) =>
+    row.map((c) => {
+      const { value, format } = c ?? { value: null };
+      if (value === null || value === undefined || value === '') return null;
+      if (value instanceof Date) return { type: Date, value, format: format ?? 'yyyy-mm-dd hh:mm:ss' };
+      const made = r.header && i === 0 ? title(String(value)) : cell(value)!;
+      return format && typeof value === 'number' ? { ...made, format } : made;
+    }),
+  );
+  const names = r.header ? (first.cells[0] ?? []).map((c) => String(c?.value ?? '')) : [];
+  const table = toRows(r.content, names);
+  if (r.header) before[0] = table.columns.map(title);
+  const added = table.rows.map((row) => row.map(cell));
+  return { sheet: first.sheet, rows: [...before, ...added], added: added.length };
+}
+/** Looked for in the file itself: one that was never calculated reads like an empty cell. */
+async function hasFormulas(path: string): Promise<boolean> {
+  const { unzipSync } = await import('fflate');
+  const sheets = unzipSync(await readFile(path), { filter: (f) => /^xl\/worksheets\/[^/]+\.xml$/.test(f.name) });
+  return Object.values(sheets).some((xml) => /<(\w+:)?f[\s/>]/.test(Buffer.from(xml).toString('latin1')));
+}
+async function writeWorkbook(path: string, book: Book): Promise<number> {
+  const { default: write } = await import('write-excel-file/node');
+  await write([{ data: book.rows as never, sheet: book.sheet }]).toFile(path);
+  return book.added;
 }

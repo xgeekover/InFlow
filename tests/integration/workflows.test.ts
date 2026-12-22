@@ -267,6 +267,115 @@ describe('workflow runtime', () => {
     expect(all.every((r) => r.status === 'passed')).toBe(true);
   });
 
+  it('several calls at once take and give back a single place', async () => {
+    w = await startControlPlane();
+    await flow('child', chain({ d: ['delay', { ms: 20 }] }));
+    const call = ['workflow', { workflowId: 'child' }] as const;
+    await flow(
+      'parent',
+      graph({ s: ['start'], f: ['fork'], a: [...call], b: [...call], c: [...call], j: ['join'], e: ['end'] }, [
+        's>f',
+        'f>a',
+        'f>b',
+        'f>c',
+        'a>j',
+        'b>j',
+        'c>j',
+        'j>e',
+      ]),
+      { maxConcurrent: 1 },
+    );
+    for (let i = 0; i < 4; i++) expect((await w.workflow('parent')).status).toBe('passed');
+  });
+
+  it('counts parents that wait, and lets children in although the line is full', async () => {
+    w = await startControlPlane();
+    await flow('slow', chain({ d: ['delay', { ms: 150 }] }), { maxConcurrent: 1, maxQueued: 1 });
+    await flow('parent', chain({ c: ['workflow', { workflowId: 'slow' }] }), { maxConcurrent: 4 });
+    const all = await Promise.all(
+      Array.from({ length: 8 }, () => w.invoke('workflow.start', { workflowId: 'parent' })),
+    );
+    await wait(300);
+    const { total } = await w.invoke('run.list', { subjectId: 'parent', status: 'queued' });
+    // Four are under way, and at most one of them is over already.
+    expect(total).toBeGreaterThanOrEqual(2);
+    for (const { runId } of all) expect((await w.finished(runId)).status).toBe('passed');
+  });
+
+  it('cancelling one run leaves those on the same worker alone', async () => {
+    w = await startControlPlane();
+    await w.invoke('settings.set', {
+      limits: { ...(await w.invoke('settings.get', null)).limits, workflowWorkers: 1 },
+    });
+    const loop = (n: number) =>
+      graph(
+        {
+          s: ['start'],
+          l: ['loop', { kind: 'count', count: n }],
+          a: ['set', { values: { a: '{{loop.index}}' } }],
+          e: ['end'],
+        },
+        ['s>l', 'l:body>a', 'a>l', 'l:done>e'],
+      );
+    await flow('steady', loop(4000));
+    await flow('victim', loop(100_000));
+    const steady = await Promise.all([1, 2].map(() => w.invoke('workflow.start', { workflowId: 'steady' })));
+    for (let i = 0; i < 5; i++) {
+      const v = await w.invoke('workflow.start', { workflowId: 'victim' });
+      await wait(60);
+      await w.invoke('run.cancel', { runId: v.runId });
+    }
+    for (const { runId } of steady) expect((await w.finished(runId)).status).toBe('passed');
+  });
+
+  it('trying again repeats what failed, once, also in the workflows it had called', async () => {
+    w = await startControlPlane();
+    const read = (path: string, extra = {}) => ['file', { operation: 'read', format: 'text', path }, extra] as const;
+    await flow(
+      'child',
+      chain({
+        r: [...read('gate.txt')],
+        n: ['file', { operation: 'append', format: 'text', path: 'ran.txt', content: 'x' }],
+      }),
+    );
+    await flow('parent', chain({ c: ['workflow', { workflowId: 'child' }] }));
+    await flow(
+      'lenient',
+      chain({ r: [...read('gate.txt', { continueOnFail: true })], z: ['set', { values: { a: '1' } }] }),
+    );
+    const failed = await w.workflow('parent');
+    const half = await w.workflow('lenient');
+    expect([failed.status, half.status]).toEqual(['failed', 'failed']);
+    mkdirSync(join(w.dir, 'files'), { recursive: true });
+    writeFileSync(join(w.dir, 'files/gate.txt'), 'ok');
+    w.events.length = 0;
+    const again = () => w.invoke('workflow.retry', { runId: failed.runId, useLatest: false });
+    const both = await Promise.allSettled([again(), again()]);
+    expect(both.map((b) => b.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect((await w.finished(failed.runId)).status).toBe('passed');
+    expect(readFileSync(join(w.dir, 'files/ran.txt'), 'utf8')).toBe('x');
+    expect((await w.invoke('run.list', { subjectId: 'child' })).total).toBe(1);
+    await w.invoke('workflow.retry', { runId: half.runId, useLatest: false });
+    expect((await w.finished(half.runId)).status).toBe('passed');
+  });
+
+  it('starts although the definitions of one run are gone', async () => {
+    w = await startControlPlane();
+    await flow('long', chain({ d: ['delay', { ms: 300 }] }));
+    await flow('other', chain({ d: ['delay', { ms: 301 }] }));
+    const lost = await w.invoke('workflow.start', { workflowId: 'long' });
+    const kept = await w.invoke('workflow.start', { workflowId: 'other' });
+    await wait(50);
+    await w.stop();
+    const db = new DatabaseSync(join(w.dir, 'flowcraft.db'));
+    db.exec(`DELETE FROM snapshots WHERE data LIKE '%"id":"long"%'`);
+    db.close();
+    w = await startControlPlane(w.dir);
+    expect((await w.finished(kept.runId)).status).toBe('passed');
+    const { items } = await w.invoke('run.list', { subjectId: 'long' });
+    expect(items).toMatchObject([{ id: lost.runId, status: 'aborted' }]);
+  });
+
   it('starts by schedule and catches up once', async () => {
     w = await startControlPlane();
     const s = { id: 's', kind: 'interval' as const, everyMs: 1000, missed: 'once' as const, input: { a: '1' } };

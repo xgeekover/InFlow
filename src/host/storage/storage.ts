@@ -165,12 +165,15 @@ export class Storage {
   }
   /**
    * Many runs with their first state in one transaction. Gives back the IDs that were new: asking
-   * twice for the same run does not start it twice.
+   * twice for the same run does not start it twice. Refuses runs whose definitions are not there.
    */
   createRuns(items: { run: RunRecord; snapshotId: string; state: Uint8Array }[]): string[] {
     const created: string[] = [];
     this.db.exec('BEGIN');
     try {
+      const known = this.db.prepare('SELECT 1 FROM snapshots WHERE id = ?');
+      for (const id of new Set(items.map((i) => i.snapshotId)))
+        if (!known.get(id)) throw new AppError('noSnapshot', 'The definitions of the run are not saved');
       for (const { run: r, snapshotId, state } of items) {
         const { changes } = this.insertRun.run(
           r.id,
@@ -198,7 +201,11 @@ export class Storage {
   }
   private resolved(snapshot: unknown): unknown {
     const ref = (snapshot as { $ref?: string } | null)?.$ref;
-    if (ref === undefined) return snapshot;
+    if (ref === undefined) {
+      // Version 1 knew only scenarios and called them that.
+      const { scenario, ...rest } = (snapshot ?? {}) as { scenario?: unknown };
+      return scenario === undefined ? snapshot : { ...rest, subject: scenario };
+    }
     const row = this.db.prepare('SELECT data FROM snapshots WHERE id = ?').get(ref) as { data: string } | undefined;
     if (!row) throw new AppError('notFound', 'The definitions of this run do not exist any more');
     return JSON.parse(row.data);
@@ -222,7 +229,14 @@ export class Storage {
       .from(t.runs)
       .where(and(eq(t.runs.kind, kind), inArray(t.runs.status, ['running', 'queued'])))
       .orderBy(asc(t.runs.startedAt));
-    return rows.map(({ snapshot, ...run }) => ({ run: run as RunRecord, snapshot: this.resolved(snapshot) }));
+    return rows.map(({ snapshot, ...run }) => {
+      try {
+        return { run: run as RunRecord, snapshot: this.resolved(snapshot) };
+      } catch {
+        // One run without its definitions must not keep the others from going on.
+        return { run: run as RunRecord, snapshot: null };
+      }
+    });
   }
   /** Old finished runs of one kind, beyond the number that is kept. */
   prune(kind: RunKind, keep: number, liveSnapshots: string[] = []): number {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { createCodec } from '../core/codec.ts';
 import { evaluateGroup } from '../core/condition.ts';
@@ -13,7 +14,7 @@ import { Masker, maskHeaders } from '../engine/masking.ts';
 import type { FaultSpec, FlowNode, NodeOf, TraceMessage } from '../shared/model.ts';
 import { GroupToken, Progress, type Token } from './progress.ts';
 import { BoundedQueue } from './queue.ts';
-import { Sink } from './sink.ts';
+import { hash, Sink } from './sink.ts';
 import { createSource, type Source, type SourceRecord } from './sources.ts';
 import { type DeadLetter, StreamStore } from './store.ts';
 import {
@@ -36,6 +37,8 @@ const RECONNECT_MAX = 5000;
 const TURN_MS = 10;
 const MAX_TRACES = 1000;
 const MAX_KEPT = 1_000_000;
+/** Events that may wait in windows together. Beyond that the oldest window is closed early. */
+const MAX_HELD = 500_000;
 
 const pathOf = (key: string) => (key.includes('{{') ? key : `{{${key}}}`);
 const wallClock = () => performance.timeOrigin + performance.now();
@@ -48,6 +51,8 @@ interface Bucket {
   values: { n: number; sum: number; min: number; max: number; first: unknown; last: unknown }[];
   tokens: Token[];
   latest: StreamEvent;
+  /** Made from the names of all events in it, so the same events always give the same name. */
+  digest: [number, number];
 }
 interface Input {
   node: NodeOf<'source'>;
@@ -59,7 +64,8 @@ interface Input {
   /** Set while the connection has to be made again. */
   broken: string | null;
   lag: Record<string, number>;
-  empty: boolean;
+  /** How often in a row there was nothing to read. */
+  quiet: number;
 }
 interface Output {
   offer(event: StreamEvent): true | Promise<void>;
@@ -86,6 +92,11 @@ export class PipelineRuntime {
   private readonly outputs = new Map<string, Output>();
   private readonly sinks = new Map<string, Sink>();
   private readonly windows = new Map<string, Map<string, Bucket>>();
+  private held = 0;
+  /** Windows that are due but cannot be delivered yet. Nothing more is read meanwhile. */
+  private closing: Promise<void> | null = null;
+  private retrying = false;
+  private epoch = '';
   private readonly seen = new Map<string, Map<string, number>>();
   private seenNew: { nodeId: string; key: string; seq: number }[] = [];
   private seq = 0;
@@ -134,14 +145,18 @@ export class PipelineRuntime {
     const { graph } = this.job.pipeline;
     this.buried = this.store.deadCount();
     if (this.job.worker === 0) this.store.releaseRetries();
+    const again = this.job.worker === 0 && this.job.sinceTs !== null;
+    this.epoch = this.store.epoch(again);
+    // Going back means doing it again, also what was done before.
+    if (again) this.store.forgetSeen();
     Object.assign(this.env, renderRecord(this.job.pipeline.variables, { env: this.job.env }));
     for (const node of graph.nodes) {
       if (node.kind === 'sink') await this.addSink(node);
       else if (node.kind === 'trigger') this.outputs.set(node.id, this.trigger(node));
       else if (node.kind === 'dedupe') {
-        const { keys, seq } = this.store.seen(node.id);
-        this.seen.set(node.id, new Map(keys.map((k) => [k, 0])));
-        this.seq = Math.max(this.seq, seq);
+        const known = this.store.seen(node.id, node.data.size);
+        this.seen.set(node.id, new Map(known.map((k) => [k.key, k.seq])));
+        this.seq = Math.max(this.seq, known.at(-1)?.seq ?? 0);
       } else if (node.kind === 'window') this.windows.set(node.id, new Map());
     }
     // Outputs first: nothing is read before there is somewhere to put it.
@@ -157,7 +172,7 @@ export class PipelineRuntime {
         downUntil: 0,
         broken: null,
         lag: {},
-        empty: false,
+        quiet: 0,
       };
       this.inputs.push(input);
       try {
@@ -182,7 +197,7 @@ export class PipelineRuntime {
       setInterval(() => void this.commit(), this.job.pipeline.commitMs),
       setInterval(() => this.report(), STATS_MS),
       setInterval(() => this.flushTraces(), 100),
-      setInterval(() => void this.closeWindows(false), WAIT_MS),
+      setInterval(() => this.closeDue(), WAIT_MS),
     ];
     if (this.job.worker === 0) this.timers.push(setInterval(() => void this.retryDead(), STATS_MS));
   }
@@ -210,7 +225,10 @@ export class PipelineRuntime {
     const limit = Date.now() + timeoutMs;
     const before = (work: Promise<unknown>) =>
       Promise.race([
-        work.then(() => true),
+        work.then(
+          () => true,
+          () => false,
+        ),
         new Promise<false>((r) => setTimeout(() => r(false), Math.max(0, limit - Date.now()))),
       ]);
     if (this.state !== 'failed') this.setState('draining');
@@ -222,7 +240,7 @@ export class PipelineRuntime {
     }
     this.reading = false;
     complete = (await before(Promise.all(this.loops))) && complete;
-    await this.closeWindows(true);
+    complete = (await before(this.closeWindows(true))) && complete;
     complete = (await before(Promise.all(this.inputs.map((i) => i.progress.settled())))) && complete;
     await this.shut();
     return { complete };
@@ -264,6 +282,7 @@ export class PipelineRuntime {
       },
       env: this.job.env,
       sinceTs: input.sinceTs,
+      resume: (partition) => input.progress.last(partition),
       lost: (reason) => {
         if (input.source === source) input.broken ??= reason;
       },
@@ -286,8 +305,8 @@ export class PipelineRuntime {
   private async reopen(input: Input): Promise<void> {
     const old = input.source;
     this.trouble(input.node.id, input.broken);
-    // What was read is finished first, so that the new connection begins behind it.
-    await Promise.race([input.progress.settled(), aborted(this.controller.signal)]);
+    // What was read stays on its way. The new connection begins behind it, or hands it out again,
+    // in which case it is recognized.
     await this.commit();
     input.source = null;
     await old?.close().catch(() => {});
@@ -323,13 +342,14 @@ export class PipelineRuntime {
         continue;
       }
       if (records.length === 0) {
+        input.quiet++;
         if (this.draining && (await this.exhausted(input))) return;
         continue;
       }
+      input.quiet = 0;
       for (const record of records) {
-        const last = input.progress.floor(record.partition);
-        // A new connection may hand out again what this stream has already finished.
-        if (last !== null && isBefore(record.position, last)) continue;
+        if (input.progress.knows(record.partition, record.position, record.ts)) continue;
+        while (this.closing) await this.closing;
         this.counters.read++;
         const waiting = this.accept(input, record);
         if (waiting) await waiting;
@@ -344,7 +364,11 @@ export class PipelineRuntime {
     const lag = await input.source!.lag().catch(() => ({ unknown: 1 }));
     // What was read but not committed still counts as lag at the source.
     if (Object.values(lag).every((n) => n === 0)) return true;
-    if (input.progress.open > 0) return false;
+    if (input.progress.open > 0) {
+      // Nothing comes any more, so windows that are not full never will be.
+      if (this.held > 0 && this.inputs.every((i) => i.quiet > 2)) await this.closeWindows(true);
+      return false;
+    }
     await this.commit();
     return Object.values(await input.source!.lag().catch(() => ({ unknown: 1 }))).every((n) => n === 0);
   }
@@ -352,7 +376,7 @@ export class PipelineRuntime {
   private accept(input: Input, record: SourceRecord): Promise<void> | undefined {
     const { node } = input;
     const { channel } = this.job.endpoints[node.id]!;
-    const token = input.progress.begin(record.partition, record.position);
+    const token = input.progress.begin(record.partition, record.position, record.ts);
     const origin = `${record.partition}:${record.position}`;
     const event: StreamEvent = {
       payload: null,
@@ -362,6 +386,7 @@ export class PipelineRuntime {
       ts: record.ts,
       correlationId: '',
       origin,
+      source: `${node.id}/${channel.id}`,
       token,
       traced: this.job.pipeline.traceSample >= 1 || Math.random() < this.job.pipeline.traceSample,
     };
@@ -488,7 +513,9 @@ export class PipelineRuntime {
       return undefined;
     }
     if (key === '') return this.pass(event, node.id, 'out');
-    const seq = ++this.seq;
+    // By time, so that the Workers of a stream agree on which keys are the oldest.
+    const seq = Math.max(this.seq + 1, Date.now() * 1000);
+    this.seq = seq;
     keys.set(key, seq);
     if (keys.size > node.data.size) keys.delete(keys.keys().next().value!);
     // Remembered on disk only once the event is delivered; until then it may have to come again.
@@ -533,7 +560,7 @@ export class PipelineRuntime {
     let waiting: Promise<void> | undefined;
     if (!bucket) {
       // The oldest one is closed early rather than letting keys fill the memory.
-      if (open.size >= data.maxKeys) {
+      if (open.size > 0 && (open.size >= data.maxKeys || this.held >= MAX_HELD)) {
         const [oldest] = open.keys();
         waiting = this.closeWindow(node, oldest!);
       }
@@ -551,10 +578,15 @@ export class PipelineRuntime {
         })),
         tokens: [],
         latest: event,
+        digest: [0, 0],
       };
       open.set(name, bucket);
     }
+    this.held++;
     bucket.count++;
+    const from = event.source + event.origin;
+    bucket.digest[0] = hash(from, bucket.digest[0]);
+    bucket.digest[1] = hash(from, ~bucket.digest[1]);
     bucket.tokens.push(event.token);
     bucket.latest = event;
     data.aggregates.forEach((a, i) => {
@@ -571,7 +603,7 @@ export class PipelineRuntime {
       if (n < v.min) v.min = n;
       if (n > v.max) v.max = n;
     });
-    if (data.by === 'count' && bucket.count >= data.count) {
+    if ((data.by === 'count' && bucket.count >= data.count) || this.held > MAX_HELD) {
       const closed = this.closeWindow(node, name);
       return waiting && closed ? Promise.all([waiting, closed]).then(() => {}) : (waiting ?? closed);
     }
@@ -582,7 +614,9 @@ export class PipelineRuntime {
     const open = this.windows.get(node.id)!;
     const bucket = open.get(name)!;
     open.delete(name);
-    const { latest } = bucket;
+    this.held -= bucket.count;
+    // What went in may have come from the dead letters. What comes out is something new.
+    const { dead: _dead, ...latest } = bucket.latest;
     const value = (i: number, fn: string) => {
       const v = bucket.values[i]!;
       if (fn === 'count') return bucket.count;
@@ -602,7 +636,14 @@ export class PipelineRuntime {
       payload[a.as] = value(i, a.fn);
     });
     return this.pass(
-      { ...latest, payload, key: toText(bucket.key), headers: {}, token: new GroupToken(bucket.tokens) },
+      {
+        ...latest,
+        payload,
+        key: toText(bucket.key),
+        headers: {},
+        origin: `${latest.origin}+${bucket.count}.${bucket.digest.map((d) => d.toString(36)).join('')}`,
+        token: new GroupToken(bucket.tokens),
+      },
       node.id,
       'out',
     );
@@ -618,7 +659,15 @@ export class PipelineRuntime {
           if (w) waiting.push(w);
         }
     }
-    await Promise.all(waiting).catch(() => {});
+    await Promise.all(waiting);
+  }
+  private closeDue() {
+    if (this.closing || this.held === 0) return;
+    this.closing = this.closeWindows(false)
+      .catch((e) => this.fail(e as Error))
+      .finally(() => {
+        this.closing = null;
+      });
   }
 
   // ---- outputs -----------------------------------------------------------------------------
@@ -652,7 +701,7 @@ export class PipelineRuntime {
   private delivered(event: StreamEvent, now: number) {
     this.counters.delivered++;
     // One that comes back from the dead letters says nothing about how fast the stream is.
-    if (event.deadId === undefined) this.latency.record(now - event.ts);
+    if (!event.dead) this.latency.record(now - event.ts);
     event.token.done();
   }
 
@@ -661,11 +710,18 @@ export class PipelineRuntime {
     const { data } = node;
     const queue = new BoundedQueue<StreamEvent>(Math.max(this.job.pipeline.queueSize, data.batchSize));
     const { signal } = this.controller;
+    // The same events make the same run, also after a crash. Other events, or the same ones when
+    // somebody goes back in time, make another one.
+    const requestKey = (events: StreamEvent[]) =>
+      createHash('sha256')
+        .update(JSON.stringify([this.job.pipeline.id, node.id, this.epoch, events.map((e) => [e.source, e.origin])]))
+        .digest('hex');
     const work = async () => {
       for (;;) {
         const events = await queue.take(data.batchSize, data.lingerMs);
         if (events.length === 0) return;
         const [first] = events;
+        const key = requestKey(events);
         let wait = RECONNECT_MIN;
         for (;;) {
           try {
@@ -687,7 +743,7 @@ export class PipelineRuntime {
                     payload: first!.payload,
                   },
                   correlationId: first!.correlationId,
-                  requestKey: `${this.job.pipeline.id}/${node.id}/${first!.origin}/${events.length}`,
+                  requestKey: key,
                 },
               ],
               signal,
@@ -724,16 +780,8 @@ export class PipelineRuntime {
   private async bury(nodeId: string, event: StreamEvent, error: string, attempts: number): Promise<void> {
     const text = this.masker.text(error).slice(0, 2000);
     const node = this.index.nodes.get(nodeId);
-    if (node?.kind === 'sink' && node.data.onExhausted === 'stop' && event.deadId === undefined)
+    if (node?.kind === 'sink' && node.data.onExhausted === 'stop' && !event.dead)
       throw new Error(`${node.label || 'Output'}: ${text}`);
-    if (event.deadId !== undefined) {
-      // Its token is not given back, so that the letter stays.
-      this.store.buryAgain(event.deadId, text, attempts);
-      return;
-    }
-    if (this.buried >= this.job.pipeline.dlqSize) this.buried = this.store.deadCount();
-    if (this.buried >= this.job.pipeline.dlqSize)
-      throw new Error(`The dead letters are full (${this.job.pipeline.dlqSize}). Look at them before going on.`);
     const kept: KeptEvent = {
       payload: event.payload,
       headers: maskHeaders(event.headers),
@@ -742,48 +790,73 @@ export class PipelineRuntime {
       ts: event.ts,
       correlationId: event.correlationId,
       origin: event.origin,
+      source: event.source,
     };
-    const json = JSON.stringify(kept);
-    this.store.bury({
-      nodeId,
-      error: text,
-      attempts,
-      origin: event.origin,
-      event: json.length > MAX_KEPT ? JSON.stringify({ ...kept, payload: null, tooLarge: json.length }) : json,
-    });
+    let json = JSON.stringify(kept);
+    if (json.length > MAX_KEPT) json = JSON.stringify({ ...kept, payload: null, tooLarge: json.length });
+    if (event.dead && !event.dead.failed) {
+      // The same letter, now at the step where it ended this time.
+      event.dead.failed = true;
+      this.store.buryAgain(event.dead.id, { nodeId, error: text, attempts, event: json });
+      event.token.done();
+      return;
+    }
+    if (this.buried >= this.job.pipeline.dlqSize) this.buried = this.store.deadCount();
+    if (this.buried >= this.job.pipeline.dlqSize)
+      throw new Error(`The dead letters are full (${this.job.pipeline.dlqSize}). Look at them before going on.`);
+    this.store.bury({ nodeId, error: text, attempts, origin: event.origin, event: json });
     this.buried++;
     this.counters.dead++;
     event.token.done();
   }
 
-  private async retryDead() {
-    if (this.state !== 'running') return;
+  private async retryDead(): Promise<void> {
+    // One round after the other, or a slow output would let them pile up in memory.
+    if (this.state !== 'running' || this.retrying) return;
     let letters: DeadLetter[];
     try {
       letters = this.store.takeRetries(200);
     } catch {
       return;
     }
+    if (letters.length === 0) return;
+    this.retrying = true;
+    try {
+      await this.sendAgain(letters);
+    } catch (e) {
+      this.fail(e as Error);
+    } finally {
+      this.retrying = false;
+    }
+  }
+  private async sendAgain(letters: DeadLetter[]): Promise<void> {
     for (const d of letters) {
       const node = this.index.nodes.get(d.nodeId);
       if (!node) {
-        this.store.buryAgain(d.id, 'The step does not exist any more', 0);
+        this.store.buryAgain(d.id, { error: 'The step does not exist any more', attempts: 0 });
+        continue;
+      }
+      const { tooLarge, ...kept } = JSON.parse(d.event) as KeptEvent & { tooLarge?: number };
+      if (tooLarge !== undefined) {
+        this.store.buryAgain(d.id, { error: 'It was too large to be kept, so it cannot be sent again', attempts: 0 });
         continue;
       }
       this.counters.retries++;
       let open = 1;
+      const dead = { id: d.id, failed: false };
       const event: StreamEvent = {
-        ...(JSON.parse(d.event) as KeptEvent),
+        ...kept,
+        source: kept.source ?? '',
         token: {
           hold: () => {
             open++;
           },
           done: () => {
-            if (--open === 0) this.store.resolveDead(d.id);
+            if (--open === 0 && !dead.failed) this.store.resolveDead(d.id);
           },
         },
         traced: true,
-        deadId: d.id,
+        dead,
       };
       // Behind the step that failed when it was a source: that one has nothing left to do.
       await (node.kind === 'source' ? this.pass(event, node.id, 'out') : this.step(event, node));
@@ -932,11 +1005,3 @@ export class PipelineRuntime {
 }
 
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const aborted = (signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    if (signal.aborted) resolve();
-    else signal.addEventListener('abort', () => resolve(), { once: true });
-  });
-/** Positions that are numbers have an order; others are left to the source. */
-const isBefore = (position: string, last: string) =>
-  /^\d+$/.test(position) && /^\d+$/.test(last) && BigInt(position) <= BigInt(last);

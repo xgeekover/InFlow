@@ -115,7 +115,7 @@ export async function runSelfCheck(engine: EngineProcess, vault: SecretVault, pl
     const state = async () => (await ask('monitor.now', null)).streams[0]?.state;
     await ask('pipeline.start', { pipelineId: 'smp-pl-cell' });
     while ((await state()) !== 'running') await new Promise((r) => setTimeout(r, 100));
-    engine.crashData();
+    engine.crash('data');
     const t0 = performance.now();
     while ((await state()) === 'running' && performance.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 20));
     while ((await state()) !== 'running') await new Promise((r) => setTimeout(r, 100));

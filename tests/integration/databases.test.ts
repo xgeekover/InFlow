@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { mariadbAdapter } from '../../src/adapters/db/mariadb.ts';
+import { mssqlAdapter } from '../../src/adapters/db/mssql.ts';
+import { postgresAdapter } from '../../src/adapters/db/postgres.ts';
+import type { Config } from '../../src/core/port.ts';
 import { HOST, request, within, workerPool } from '../helpers/worker-pool.ts';
 
 const secret = { $secret: 'pw' };
@@ -119,5 +123,100 @@ describe.each(DBS)('$protocol on a real server', (db) => {
     await expect(e.execute(request('query', { address: 'SELECT * FROM no_such_table_x' }), within())).rejects.toThrow(
       /no_such_table_x|not exist|Invalid object/i,
     );
+  });
+});
+
+describe.each([
+  {
+    adapter: postgresAdapter,
+    config: { port: 5432, database: 'flowcraft', user: 'postgres' },
+    types: ['timestamptz', 'timestamp'],
+    now: "'2026-01-01 00:00:00.123456+00'",
+    after: (t: string) => `SELECT id, at FROM ${t} WHERE at > $1`,
+    insert: (t: string) => `INSERT INTO ${t} (id) VALUES ($1)`,
+    named: false,
+  },
+  {
+    adapter: mariadbAdapter,
+    config: { port: 3306, database: 'flowcraft', user: 'root' },
+    types: ['datetime(6)'],
+    now: "'2026-01-01 00:00:00.123456'",
+    after: (t: string) => `SELECT id, at FROM ${t} WHERE at > ?`,
+    insert: (t: string) => `INSERT INTO ${t} (id) VALUES (?)`,
+    named: false,
+  },
+  {
+    adapter: mssqlAdapter,
+    config: { port: 1433, database: 'master', user: 'sa', encrypt: true, tlsVerify: false },
+    types: ['datetime2', 'datetimeoffset', 'datetime'],
+    now: "'2026-01-01 00:00:00.123'",
+    after: (t: string) => `SELECT id, at FROM ${t} WHERE at > @cursor`,
+    insert: (t: string) => `INSERT INTO ${t} (id) VALUES (@id)`,
+    named: true,
+  },
+])('$adapter.manifest.label as part of a stream', (db) => {
+  const name = `s_${Date.now().toString(36)}`;
+  const within = () => AbortSignal.timeout(15_000);
+  const op = (operation: string, address: string, payload: unknown) => ({
+    operation,
+    address,
+    params: {},
+    headers: {},
+    payload,
+  });
+  const binds = (key: string, v: unknown) => (db.named ? { [key]: v } : [v]);
+  const open = async () => {
+    const e = db.adapter.createClient({ host: HOST, password: 'wb_test_Pw1', ...db.config } as Config, {
+      receive: async () => undefined,
+      lost: () => {},
+      dataDir: '',
+    });
+    await e.open();
+    return e;
+  };
+
+  it.each(db.types)('asks for what is after a %s without getting it again', async (type) => {
+    const e = await open();
+    const t = `${name}_${type.replace(/\W/g, '')}`;
+    // SQL Server has seven digits, which literals cannot give to every type.
+    const at = type === 'datetime2' ? "'2026-01-01 00:00:00.1234567'" : db.now;
+    await e.execute(op('execute', `CREATE TABLE ${t} (id int primary key, at ${type})`, null), within());
+    try {
+      await e.execute(op('execute', `INSERT INTO ${t} VALUES (1, ${at})`, null), within());
+      const read = async (cursor: string) =>
+        (
+          (await e.execute(op('query', db.after(t), binds('cursor', cursor)), within())).payload as {
+            rows: { at: string }[];
+          }
+        ).rows;
+      const [row] = await read('2000-01-01');
+      expect(row!.at).toMatch(/^2026-01-01T00:00:00\.123/);
+      expect(await read(row!.at)).toEqual([]);
+    } finally {
+      await e.execute(op('execute', `DROP TABLE ${t}`, null), within());
+      await e.close();
+    }
+  });
+  it('says for each statement of a batch whether it was committed', async () => {
+    const e = await open();
+    const t = `${name}_b`;
+    await e.execute(op('execute', `CREATE TABLE ${t} (id int primary key)`, null), within());
+    try {
+      const results = await e.executeBatch!(
+        [
+          op('execute', db.insert(t), binds('id', 1)),
+          op('execute', db.insert(`${t}_missing`), binds('id', 1)),
+          op('execute', db.insert(t), binds('id', 2)),
+        ],
+        within(),
+      );
+      expect(results.map((r) => r instanceof Error)).toEqual([false, true, false]);
+      expect((await e.execute(op('query', `SELECT id FROM ${t}`, null), within())).payload).toMatchObject({
+        rowCount: 2,
+      });
+    } finally {
+      await e.execute(op('execute', `DROP TABLE ${t}`, null), within());
+      await e.close();
+    }
   });
 });

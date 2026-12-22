@@ -41,7 +41,18 @@ interface Item {
 }
 
 const CONNECTION_CODES =
-  /ECONNREFUSED|ECONNRESET|ECONNABORTED|EPIPE|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|socket hang up|not connected|connection (is )?(closed|lost|terminated)|Cannot connect|broker/i;
+  /ECONNREFUSED|ECONNRESET|ECONNABORTED|EPIPE|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|other side closed|socket hang up|not connected|connection (is )?(closed|lost|terminated)|Cannot connect|broker/i;
+const UNREACHABLE =
+  /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|EHOSTDOWN|ENETUNREACH|ENETDOWN|UND_ERR_CONNECT_TIMEOUT)$/;
+/** The other side never got it, so the event itself cannot be the reason. */
+const neverSent = (e: unknown): boolean => {
+  const { code, syscall } = (e ?? {}) as NodeJS.ErrnoException;
+  return syscall === 'connect' || UNREACHABLE.test(String(code));
+};
+const textOf = (e: unknown): string => {
+  const { message, code } = e as NodeJS.ErrnoException;
+  return message || code || String(e);
+};
 const WAIT_MIN = 200;
 const WAIT_MAX = 5000;
 /** A message that breaks the connection every time is the problem itself, and not the network. */
@@ -77,6 +88,8 @@ export class Sink {
   private connecting: Promise<void> | null = null;
   private downUntil = 0;
   private everOpen = false;
+  /** What the stream is waiting for: a connection, or an answer that is not a refusal. */
+  private troubled: 'connect' | 'deliver' | null = null;
 
   constructor(deps: SinkDeps) {
     const { data } = deps.node;
@@ -94,8 +107,17 @@ export class Sink {
       await this.connect();
     } catch (e) {
       this.deps.signal.throwIfAborted();
-      this.deps.trouble((e as Error).message);
+      this.trouble('connect', textOf(e));
     }
+  }
+  private trouble(what: 'connect' | 'deliver', reason: string) {
+    this.troubled = what;
+    this.deps.trouble(reason);
+  }
+  private fine() {
+    if (this.troubled === null) return;
+    this.troubled = null;
+    this.deps.trouble(null);
   }
   start(): Promise<void>[] {
     return this.lanes.map((lane) => this.work(lane));
@@ -176,12 +198,13 @@ export class Sink {
           await this.connect();
         } catch (e) {
           this.deps.signal.throwIfAborted();
-          this.deps.trouble((e as Error).message);
+          this.trouble('connect', textOf(e));
           await sleep(wait, this.deps.signal);
           wait = Math.min(wait * 2, WAIT_MAX);
         }
       }
-      this.deps.trouble(null);
+      // Some protocols connect with the first request only, so being connected says little there.
+      if (this.troubled === 'connect') this.fine();
     })().finally(() => {
       this.connecting = null;
     });
@@ -203,7 +226,7 @@ export class Sink {
           await this.deps.bury(event, (e as Error).message, 1);
         }
       }
-      if (items.length > 0) await this.deliver(items, 0, 0);
+      if (items.length > 0) await this.deliver(items, 0);
     }
   }
 
@@ -232,63 +255,85 @@ export class Sink {
   }
 
   /** Tries until every item is delivered or buried. */
-  private async deliver(items: Item[], attempts: number, breaks: number): Promise<void> {
+  private async deliver(items: Item[], attempts: number): Promise<void> {
     const { data } = this.deps.node;
-    let error = '';
-    let outage = false;
     let left = items;
-    await this.connected();
-    const now = performance.timeOrigin + performance.now();
-    for (const i of items) i.startedAt = now;
-    try {
-      const results = await this.send(items);
-      const done = performance.timeOrigin + performance.now();
-      left = [];
-      results.forEach((r, i) => {
-        const item = items[i]!;
-        const failure = r instanceof Error ? r.message : r.failed ? `Status ${r.status}` : null;
-        if (failure === null) {
-          this.report(item, (r as OperationResult).status, '', done);
-          this.deps.delivered(item.event, done);
-        } else {
-          error = failure;
-          outage ||= r instanceof Error && CONNECTION_CODES.test(`${(r as NodeJS.ErrnoException).code} ${r.message}`);
-          left.push(item);
-        }
-      });
-      if (left.length === 0) return;
+    /** Connections lost while the other side may have had it, and attempts that never got there. */
+    let breaks = 0;
+    let away = 0;
+    for (;;) {
+      await this.connected();
+      const now = performance.timeOrigin + performance.now();
+      for (const i of left) i.startedAt = now;
+      const tried = left;
+      let error = '';
+      let outage = false;
+      let unsent = false;
+      try {
+        const results = await this.send(tried);
+        const done = performance.timeOrigin + performance.now();
+        left = [];
+        let unreached = 0;
+        results.forEach((r, i) => {
+          const item = tried[i]!;
+          const failure = r instanceof Error ? textOf(r) : r.failed ? `Status ${r.status}` : null;
+          if (failure === null) {
+            this.report(item, (r as OperationResult).status, '', done);
+            this.deps.delivered(item.event, done);
+          } else {
+            error = failure;
+            if (r instanceof Error && neverSent(r)) unreached++;
+            outage ||= r instanceof Error && CONNECTION_CODES.test(`${(r as NodeJS.ErrnoException).code} ${r.message}`);
+            left.push(item);
+          }
+        });
+        if (left.length < tried.length) this.fine();
+        if (left.length === 0) return;
+        unsent = unreached === left.length;
+      } catch (e) {
+        this.deps.signal.throwIfAborted();
+        const { code, message } = e as NodeJS.ErrnoException;
+        error = textOf(e);
+        unsent = neverSent(e);
+        // Whatever state the connection is in, the next attempt begins with a new one.
+        outage =
+          this.endpoint === null || (e as Error).name === 'TimeoutError' || CONNECTION_CODES.test(`${code} ${message}`);
+      }
+      outage ||= unsent;
+      // Said before another lane has the chance to connect again and take it back.
+      if (outage && (unsent || breaks < MAX_BREAKS)) this.trouble('deliver', error);
       if (outage) await this.drop();
-    } catch (e) {
-      this.deps.signal.throwIfAborted();
-      const { code, message } = e as NodeJS.ErrnoException;
-      error = message || String(e);
-      // Whatever state the connection is in, the next attempt begins with a new one.
-      const lost = this.endpoint === null;
-      outage = lost || (e as Error).name === 'TimeoutError' || CONNECTION_CODES.test(`${code} ${message}`);
-      if (outage) await this.drop();
+      // Once is enough while nobody is there.
+      if (!unsent || away === 0) for (const i of left) this.report(i, '', error);
+      if (unsent) {
+        await sleep(Math.min(WAIT_MIN * 2 ** Math.min(away++, 10), WAIT_MAX), this.deps.signal);
+        this.deps.retried(left.length);
+        continue;
+      }
+      if (outage && breaks < MAX_BREAKS) {
+        await sleep(Math.min(WAIT_MIN * 2 ** breaks++, WAIT_MAX), this.deps.signal);
+        this.deps.retried(left.length);
+        continue;
+      }
+      // One bad event must not take the others of its batch down with it.
+      if (left.length > 1) {
+        // Refused as a whole, perhaps only for its size: half of it may pass.
+        const part = left.length === tried.length ? Math.ceil(left.length / 2) : 1;
+        for (let i = 0; i < left.length; i += part) await this.deliver(left.slice(i, i + part), attempts);
+        return;
+      }
+      attempts++;
+      breaks = 0;
+      away = 0;
+      if (attempts >= data.retry.attempts) {
+        await this.deps.bury(left[0]!.event, error, attempts);
+        // The other side did answer, so nobody has to wait for it.
+        this.fine();
+        return;
+      }
+      await sleep(Math.min(data.retry.delayMs * data.retry.backoff ** (attempts - 1), 60_000), this.deps.signal);
+      this.deps.retried(1);
     }
-    for (const i of left) this.report(i, '', error);
-    if (outage && breaks < MAX_BREAKS) {
-      this.deps.trouble(error);
-      await sleep(Math.min(WAIT_MIN * 2 ** breaks, WAIT_MAX), this.deps.signal);
-      this.deps.retried(left.length);
-      return this.deliver(left, attempts, breaks + 1);
-    }
-    // One bad event must not take the others of its batch down with it.
-    if (left.length > 1) {
-      // Refused as a whole, perhaps only for its size: half of it may pass.
-      const part = left === items ? Math.ceil(left.length / 2) : 1;
-      for (let i = 0; i < left.length; i += part) await this.deliver(left.slice(i, i + part), attempts, 0);
-      return;
-    }
-    const used = attempts + 1;
-    if (used >= data.retry.attempts) {
-      await this.deps.bury(left[0]!.event, error, used);
-      return;
-    }
-    await sleep(Math.min(data.retry.delayMs * data.retry.backoff ** attempts, 60_000), this.deps.signal);
-    this.deps.retried(1);
-    return this.deliver(left, used, 0);
   }
 
   private async send(items: Item[]): Promise<(OperationResult | Error)[]> {
@@ -370,8 +415,8 @@ export class Sink {
   }
 }
 
-export function hash(text: string): number {
-  let h = 2166136261;
+export function hash(text: string, seed = 0): number {
+  let h = 2166136261 ^ seed;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
   return h >>> 0;
 }

@@ -94,6 +94,11 @@ export class StreamStore {
   waiting(after: number): number {
     return this.number('SELECT COUNT(*) AS n FROM inbox WHERE id > ?', after);
   }
+  /** Another one each time somebody goes back in time, so what is done again counts as new. */
+  epoch(renew: boolean): string {
+    if (renew) this.savePositions({ epoch: randomUUID() });
+    return this.position('epoch') ?? '';
+  }
   /** The last event before a moment, which is where reading has to begin to get everything after it. */
   before(ts: number): number {
     const first = this.number('SELECT MIN(id) AS n FROM inbox WHERE ts >= ?', ts);
@@ -129,12 +134,15 @@ export class StreamStore {
 
   // ---- keys that were seen -----------------------------------------------------------------
 
-  seen(nodeId: string): { keys: string[]; seq: number } {
-    const rows = this.db.prepare('SELECT key, seq FROM seen WHERE node_id = ? ORDER BY seq').all(nodeId) as {
-      key: string;
-      seq: number;
-    }[];
-    return { keys: rows.map((r) => r.key), seq: rows.at(-1)?.seq ?? 0 };
+  /** The latest keys of a step, oldest first. */
+  seen(nodeId: string, limit: number): { key: string; seq: number }[] {
+    const rows = this.db
+      .prepare('SELECT key, seq FROM seen WHERE node_id = ? ORDER BY seq DESC LIMIT ?')
+      .all(nodeId, limit) as { key: string; seq: number }[];
+    return rows.reverse();
+  }
+  forgetSeen(): void {
+    this.db.exec('DELETE FROM seen');
   }
   saveSeen(items: { nodeId: string; key: string; seq: number }[], keep: Map<string, number>): void {
     this.transaction(() => {
@@ -149,10 +157,14 @@ export class StreamStore {
   bury(d: Pick<DeadLetter, 'nodeId' | 'error' | 'attempts' | 'origin' | 'event'>): void {
     this.insertDead.run(Date.now(), d.nodeId, d.error, d.attempts, d.origin, d.event);
   }
-  buryAgain(id: number, error: string, attempts: number): void {
+  /** The step and the event are those of the latest failure, so the next attempt begins right there. */
+  buryAgain(id: number, d: Pick<DeadLetter, 'error' | 'attempts'> & Partial<Pick<DeadLetter, 'nodeId' | 'event'>>) {
     this.db
-      .prepare("UPDATE dead SET status = 'dead', error = ?, attempts = attempts + ?, ts = ? WHERE id = ?")
-      .run(error, attempts, Date.now(), id);
+      .prepare(
+        `UPDATE dead SET status = 'dead', error = ?, attempts = attempts + ?, ts = ?,
+           node_id = COALESCE(?, node_id), event = COALESCE(?, event) WHERE id = ?`,
+      )
+      .run(d.error, d.attempts, Date.now(), d.nodeId ?? null, d.event ?? null, id);
   }
   resolveDead(id: number): void {
     this.db.prepare('DELETE FROM dead WHERE id = ?').run(id);

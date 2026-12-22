@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import tls from 'node:tls';
 import { afterEach, describe, expect, it } from 'vitest';
+import { mqttAdapter } from '../../src/adapters/mqtt/adapter.ts';
 import type { Channel } from '../../src/shared/model.ts';
 import { behavior, rule } from '../helpers/bench.ts';
 import { freePort, HOST, PW, request, within, workerPool } from '../helpers/worker-pool.ts';
@@ -212,6 +213,49 @@ describe('MQTT on a real broker', () => {
       ),
     );
     expect(new Set((await p.received(2000, 'system')).map((t) => t.correlationId)).size).toBe(2000);
+  });
+  it.each(['5', '3.1.1'])('keeps for a stream what it did not take, with MQTT %s', async (version) => {
+    const topic = `${run}/kept/${version}`;
+    const got: string[] = [];
+    let refuse = true;
+    const open = async () => {
+      const e = mqttAdapter.createClient(
+        { url: `mqtt://${HOST}:1883`, version, subscribe: topic, qos: 1 },
+        {
+          receive: async (m) => {
+            if (refuse) throw new Error('disk full');
+            got.push(Buffer.from(m.payload as Uint8Array).toString());
+            return { status: '202', headers: {} };
+          },
+          lost: () => {},
+          dataDir: '',
+          oneAtATime: true,
+          session: `test-${run}`,
+        },
+      );
+      await e.open();
+      return e;
+    };
+    const publisher = mqttAdapter.createClient(
+      { url: `mqtt://${HOST}:1883` },
+      { receive: async () => undefined, lost: () => {}, dataDir: '' },
+    );
+    await publisher.open();
+    const publish = (payload: string) =>
+      publisher.execute(
+        { operation: 'publish', address: topic, params: { qos: '1' }, headers: {}, payload: Buffer.from(payload) },
+        within(),
+      );
+    const first = await open();
+    await publish('refused');
+    await new Promise((r) => setTimeout(r, 200));
+    await first.close();
+    await publish('while away');
+    refuse = false;
+    const second = await open();
+    await expect.poll(() => got).toEqual(['refused', 'while away']);
+    await second.close();
+    await publisher.close();
   });
   it('fails clearly when the broker is not there', async () => {
     p = workerPool();

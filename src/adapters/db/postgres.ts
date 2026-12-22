@@ -3,7 +3,29 @@ import pg from 'pg';
 import type { Config, ProtocolAdapter } from '../../core/port.ts';
 import { tlsOptions } from '../fields.ts';
 import { postgresManifest } from './manifest.ts';
-import { type Binds, DbEndpoint, type Driver, numberOf, positional } from './shared.ts';
+import { type Binds, DbEndpoint, type Driver, numberOf, positional, wallTime } from './shared.ts';
+
+/**
+ * Times keep their microseconds, which a JavaScript date does not have: a stream that asks for the
+ * rows after the last one it knows would get that one again and again.
+ */
+const types = {
+  getTypeParser: (oid: number, format?: 'text' | 'binary') => {
+    if (format !== 'binary') {
+      if (oid === pg.types.builtins.DATE) return (text: string) => text;
+      if (oid === pg.types.builtins.TIMESTAMP) return wallTime;
+      if (oid === pg.types.builtins.TIMESTAMPTZ) return instant;
+    }
+    return pg.types.getTypeParser(oid, format as 'text');
+  },
+};
+function instant(text: string): string {
+  const [, before, fraction = '', zone] = /^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(\.\d+)?([+-].+)$/.exec(text) ?? [];
+  if (!before || !zone) return text;
+  const at = new Date(`${wallTime(before)}${zone.length === 3 ? `${zone}:00` : zone}`);
+  if (Number.isNaN(at.getTime())) return text;
+  return `${at.toISOString().slice(0, 19)}${fraction.length > 4 ? fraction : `.${fraction.slice(1).padEnd(3, '0')}`}Z`;
+}
 
 const statementName = (sql: string) => `fc${createHash('sha1').update(sql).digest('hex')}`;
 
@@ -20,6 +42,7 @@ class PostgresDriver implements Driver {
       max: numberOf(config, 'poolSize', 8),
       connectionTimeoutMillis: numberOf(config, 'connectTimeoutMs', 5000),
       ...(config.tls ? { ssl: tlsOptions(config) } : {}),
+      types,
     });
     // Without a listener an idle connection that drops would end the Worker.
     this.pool.on('error', () => {});

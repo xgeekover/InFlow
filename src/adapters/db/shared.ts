@@ -39,18 +39,32 @@ export class DbEndpoint implements Endpoint {
     const result = await this.driver.run(op.address, binds, { maxRows, signal });
     return { status: 'ok', headers: {}, payload: plain(result) };
   }
-  /** One transaction per statement text. Events of a stream nearly always share a single one. */
+  /**
+   * One transaction per statement text. Events of a stream nearly always share a single one. Each
+   * has its own result, because those that were committed must not be sent again with the others.
+   */
   async executeBatch(ops: Operation[], signal: AbortSignal): Promise<BatchResult> {
-    const groups = new Map<string, Binds[]>();
-    for (const op of ops) {
+    const groups = new Map<string, { at: number[]; binds: Binds[] }>();
+    const results: BatchResult = ops.map(() => ({ status: 'ok', headers: {} }));
+    ops.forEach((op, i) => {
       if (op.operation !== 'execute') throw new Error('Only `execute` can be sent in batches');
-      const binds = bindsOf(op);
-      const group = groups.get(op.address);
-      if (group) group.push(binds);
-      else groups.set(op.address, [binds]);
-    }
-    for (const [sql, binds] of groups) await this.driver.batch(sql, binds, signal);
-    return ops.map(() => ({ status: 'ok', headers: {} }));
+      try {
+        const binds = bindsOf(op);
+        const group = groups.get(op.address) ?? { at: [], binds: [] };
+        group.at.push(i);
+        group.binds.push(binds);
+        groups.set(op.address, group);
+      } catch (e) {
+        results[i] = e as Error;
+      }
+    });
+    for (const [sql, { at, binds }] of groups)
+      try {
+        await this.driver.batch(sql, binds, signal);
+      } catch (e) {
+        for (const i of at) results[i] = e as Error;
+      }
+    return results;
   }
 }
 
@@ -132,5 +146,8 @@ export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<
     work.then(resolve, reject).finally(() => signal.removeEventListener('abort', aborted));
   });
 }
+
+/** A date and time of the database without a time zone, as text that loses nothing and can be sent back. */
+export const wallTime = (text: string) => text.replace(' ', 'T');
 
 export const numberOf = (config: Config, key: string, fallback: number) => Number(config[key] ?? fallback);

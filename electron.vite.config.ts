@@ -14,6 +14,7 @@ export default defineConfig({
           index: src('main/index.ts'),
           host: src('host/host-entry.ts'),
           data: src('host/data-entry.ts'),
+          runs: src('host/runs-entry.ts'),
           'pipeline-worker': src('host/workers/pipeline-worker.ts'),
           'line-worker': src('host/workers/line-worker.ts'),
           'load-worker': src('host/workers/load-worker.ts'),

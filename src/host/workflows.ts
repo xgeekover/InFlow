@@ -41,16 +41,32 @@ interface Entry {
   keepOutcome: boolean;
   memory: NonNullable<GraphJob['memory']>;
   crashes: number;
+  /** Its Worker ended with it on board, so until it is done it gets one of its own. */
+  alone: boolean;
+  /** Started again by the user, and then so are the failed runs it had asked for. */
+  retried: { useLatest: boolean; children: Set<string> } | null;
   session: RunSession | null;
   cancelled: boolean;
   done: Promise<WorkflowOutcome>;
   settle(outcome: WorkflowOutcome): void;
+}
+/** What a run takes up between its start and its end, or the end of its Worker. */
+interface Place {
+  id: string;
+  entry: Entry;
+  /** Steps that wait for other runs. */
+  waits: number;
 }
 type SavedStart = Pick<Entry, 'input' | 'correlationId' | 'depth' | 'keepOutcome'>;
 
 const MAX_DEPTH = 10;
 /** A run that takes its Worker down with it every time is given up. */
 const MAX_CRASHES = 3;
+/**
+ * After a Worker ended, the runs it carried get one of their own, one after the other: each next
+ * one begins when the last one is over or has proved harmless for this long.
+ */
+const PROBATION_MS = 30_000;
 
 /**
  * Carries out workflows: in line, with limits, and across restarts. What a run has done is on
@@ -59,20 +75,28 @@ const MAX_CRASHES = 3;
 export class WorkflowRuntime {
   private readonly ctx: HostContext;
   private readonly executor: Executor;
+  private readonly isolated: Executor;
   private readonly cipher: StateCipher;
   private readonly versions = new Map<string, { version: number; made: Promise<Version> }>();
   private readonly entries = new Map<string, Entry>();
   /** Runs in line, by workflow. The order of the map is the order in which workflows get their turn. */
   private readonly lines = new Map<string, Entry[]>();
+  private readonly suspects: Entry[] = [];
+  private onProbation: Entry | null = null;
   private readonly running = new Map<string, number>();
   private total = 0;
+  /** Runs that wait for runs they started. They use no Worker, but they are not over either. */
+  private readonly parked = new Map<string, number>();
+  private parkedTotal = 0;
+  private readonly retrying = new Set<string>();
   private readonly room = new Set<() => void>();
   private stopping = false;
   readonly counts = { started: 0, passed: 0, failed: 0 };
 
-  constructor(ctx: HostContext, executor: Executor, cipher: StateCipher) {
+  constructor(ctx: HostContext, executor: Executor, isolated: Executor, cipher: StateCipher) {
     this.ctx = ctx;
     this.executor = executor;
+    this.isolated = isolated;
     this.cipher = cipher;
   }
 
@@ -80,7 +104,11 @@ export class WorkflowRuntime {
     return this.entries.has(runId);
   }
   get load() {
-    return { active: this.total, waiting: [...this.lines.values()].reduce((n, l) => n + l.length, 0), ...this.counts };
+    return {
+      active: this.total + this.parkedTotal,
+      waiting: this.suspects.length + [...this.lines.values()].reduce((n, l) => n + l.length, 0),
+      ...this.counts,
+    };
   }
 
   // ---- definitions -------------------------------------------------------------------------
@@ -136,11 +164,13 @@ export class WorkflowRuntime {
 
   /**
    * Resolves when every run is on disk. With `signal` the call waits for room in the line, which is
-   * how a stream is slowed down; without it a full line is an error.
+   * how a stream is slowed down; without it a full line is an error. `always` is for runs that
+   * another one waits for: their number is limited by that of the waiting ones.
    */
   async startMany(
     requests: StartRequest[],
     signal?: AbortSignal,
+    always = false,
   ): Promise<{ runId: string; done: Promise<WorkflowOutcome> }[]> {
     if (this.stopping) throw new AppError('stopping', 'The app is closing');
     const byWorkflow = new Map<string, number>();
@@ -149,7 +179,7 @@ export class WorkflowRuntime {
         throw new AppError('tooDeep', `Workflows call each other more than ${MAX_DEPTH} deep`);
       byWorkflow.set(r.workflowId, (byWorkflow.get(r.workflowId) ?? 0) + 1);
     }
-    for (const [id, n] of byWorkflow) await this.reserve(id, n, signal);
+    if (!always) for (const [id, n] of byWorkflow) await this.reserve(id, n, signal);
     const now = Date.now();
     const made = await Promise.all(
       requests.map(async (r) => {
@@ -181,14 +211,18 @@ export class WorkflowRuntime {
         return { run, version, start };
       }),
     );
+    const items = made.map((m) => ({
+      run: m.run,
+      snapshotId: m.version.id,
+      state: this.cipher.seal(`${m.run.id}/@start`, m.start),
+    }));
     const created = new Set(
-      await this.ctx.storage.createRuns(
-        made.map((m) => ({
-          run: m.run,
-          snapshotId: m.version.id,
-          state: this.cipher.seal(`${m.run.id}/@start`, m.start),
-        })),
-      ),
+      await this.ctx.storage.createRuns(items).catch(async (e: AppError) => {
+        if (e.code !== 'noSnapshot') throw e;
+        // Tidied away in between, because no run referred to it yet.
+        for (const v of new Set(made.map((m) => m.version))) await this.ctx.storage.saveSnapshot(v.id, v.snapshot);
+        return this.ctx.storage.createRuns(items);
+      }),
     );
     const out = [];
     for (const m of made) {
@@ -246,6 +280,8 @@ export class WorkflowRuntime {
       version,
       memory,
       crashes: 0,
+      alone: false,
+      retried: null,
       session: null,
       cancelled: false,
       done,
@@ -255,23 +291,49 @@ export class WorkflowRuntime {
     return entry;
   }
   private enqueue(entry: Entry) {
+    if (entry.alone) {
+      this.suspects.push(entry);
+      return;
+    }
     const { id } = entry.version.workflow;
     const line = this.lines.get(id);
-    if (line) line.push(entry);
-    else this.lines.set(id, [entry]);
+    if (!line) this.lines.set(id, [entry]);
+    else if (entry.depth === 0) line.push(entry);
+    else {
+      // Somebody waits for it, so what was begun is finished before more is begun.
+      const at = line.findIndex((e) => e.depth === 0);
+      line.splice(at < 0 ? line.length : at, 0, entry);
+    }
+  }
+
+  /**
+   * Whether a run may begin. Runs that wait for others count as well, or there would be no limit to
+   * them. The runs they wait for are the exception: those have to get through.
+   */
+  private fits(entry: Entry): boolean {
+    const { id, maxConcurrent } = entry.version.workflow;
+    const [here, all] = entry.depth === 0 ? [this.parked.get(id) ?? 0, this.parkedTotal] : [0, 0];
+    return (this.running.get(id) ?? 0) + here < maxConcurrent && this.total + all < this.ctx.limits.workflowRuns;
   }
 
   /** Every workflow gets one turn after the other, so a busy one cannot keep the others out. */
   private pump() {
     if (this.stopping) return;
+    const suspect = this.onProbation ? -1 : this.suspects.findIndex((e) => this.fits(e));
+    if (suspect >= 0) {
+      const [entry] = this.suspects.splice(suspect, 1);
+      this.onProbation = entry!;
+      setTimeout(() => this.harmless(entry!), PROBATION_MS).unref();
+      this.count(entry!.version.workflow.id, 1);
+      void this.carryOut(entry!);
+    }
     let moved = true;
     while (moved && this.total < this.ctx.limits.workflowRuns) {
       moved = false;
       for (const [id, line] of [...this.lines]) {
-        if (this.total >= this.ctx.limits.workflowRuns) break;
-        const limit = line[0]!.version.workflow.maxConcurrent;
-        if ((this.running.get(id) ?? 0) >= limit) continue;
-        const entry = line.shift()!;
+        const entry = line[0]!;
+        if (!this.fits(entry)) continue;
+        line.shift();
         this.lines.delete(id);
         if (line.length > 0) this.lines.set(id, line);
         moved = true;
@@ -281,11 +343,39 @@ export class WorkflowRuntime {
     }
     for (const check of [...this.room]) check();
   }
+  private harmless(entry: Entry) {
+    if (this.onProbation !== entry) return;
+    this.onProbation = null;
+    this.pump();
+  }
   private count(workflowId: string, by: 1 | -1) {
     this.total += by;
     const n = (this.running.get(workflowId) ?? 0) + by;
-    if (n > 0) this.running.set(workflowId, n);
+    // Below zero for a moment, when a run ends before the steps that waited have noticed.
+    if (n !== 0) this.running.set(workflowId, n);
     else this.running.delete(workflowId);
+  }
+  /** While any step of a run waits for another run, its place goes to others. */
+  private async away<T>(place: Place, work: () => Promise<T>): Promise<T> {
+    const { id } = place;
+    const move = (by: 1 | -1) => {
+      this.count(id, by === 1 ? -1 : 1);
+      this.parkedTotal += by;
+      const n = (this.parked.get(id) ?? 0) + by;
+      if (n > 0) this.parked.set(id, n);
+      else this.parked.delete(id);
+    };
+    if (place.waits++ === 0) {
+      move(1);
+      // What it waits for may be a suspect itself.
+      if (this.onProbation === place.entry) this.onProbation = null;
+      this.pump();
+    }
+    try {
+      return await work();
+    } finally {
+      if (--place.waits === 0) move(-1);
+    }
   }
 
   // ---- one run -----------------------------------------------------------------------------
@@ -303,7 +393,7 @@ export class WorkflowRuntime {
         memory: entry.memory,
       },
       timeoutMs: version.workflow.timeoutMs,
-      executor: this.executor,
+      executor: entry.alone ? this.isolated : this.executor,
       services: this.services(entry),
       record: (key, record) => this.remember(runId, key, record),
       pool: ctx.pool,
@@ -311,10 +401,13 @@ export class WorkflowRuntime {
       progress: (e) => ctx.emit('run.progress', e),
     });
     entry.session = session;
+    const { alone } = entry;
     let again = false;
     session.keepsOpen = () => {
+      // Which of the runs on a Worker used up the memory shows when each of them has its own.
+      const maySurvive = session.lost && !(alone && session.outOfMemory) && ++entry.crashes < MAX_CRASHES;
       // Closing the app leaves the run as it is; it goes on after the next start.
-      again = !entry.cancelled && (this.stopping || (session.lost && ++entry.crashes < MAX_CRASHES));
+      again = !entry.cancelled && (this.stopping || maySurvive);
       return again;
     };
     // Written in the background: only the list of runs shows it.
@@ -324,9 +417,12 @@ export class WorkflowRuntime {
       .run()
       .catch((e) => ({ status: 'failed' as RunStatus, error: (e as Error).message }));
     this.count(version.workflow.id, -1);
+    if (this.onProbation === entry) this.onProbation = null;
     if (again) {
       if (!this.stopping) {
         entry.memory = (await this.recall(runId)).memory;
+        entry.session = null;
+        entry.alone = true;
         this.enqueue(entry);
         this.pump();
       }
@@ -353,29 +449,38 @@ export class WorkflowRuntime {
   }
 
   private services(entry: Entry): Services {
+    const place: Place = { id: entry.version.workflow.id, entry, waits: 0 };
     return {
       ...NO_SERVICES,
-      workflow: async (r, signal) => {
-        const { runId, done } = await this.start({
-          workflowId: r.workflowId,
-          input: r.input,
-          origin: `run ${entry.runId}`,
-          correlationId: r.correlationId,
-          requestKey: r.requestKey,
-          depth: entry.depth + 1,
-        });
-        if (!r.wait) return { runId, status: 'queued', output: null, error: '' };
+      workflow: (r, signal) =>
         // Whoever only waits gives its place to others, or parents could block their own children.
-        const { id } = entry.version.workflow;
-        this.count(id, -1);
-        this.pump();
-        try {
-          return await untilAborted(done, signal);
-        } finally {
-          this.count(id, 1);
-        }
-      },
+        this.away(place, async () => {
+          const request = {
+            workflowId: r.workflowId,
+            input: r.input,
+            origin: `run ${entry.runId}`,
+            correlationId: r.correlationId,
+            requestKey: r.requestKey,
+            depth: entry.depth + 1,
+          };
+          await this.retryChild(entry, derivedId('workflow', r.requestKey));
+          const [child] = await this.startMany([request], signal, r.wait);
+          if (!r.wait) return { runId: child!.runId, status: 'queued', output: null, error: '' };
+          return await untilAborted(child!.done, signal);
+        }),
     };
+  }
+
+  /** When the user repeats a run because one it had asked for failed, that one goes on as well. */
+  private async retryChild(entry: Entry, childId: string): Promise<void> {
+    const { retried } = entry;
+    if (!retried || retried.children.has(childId) || this.entries.has(childId)) return;
+    retried.children.add(childId);
+    const status = await this.ctx.storage.run(childId).then(
+      ({ run }) => run.status,
+      () => null,
+    );
+    if (status === 'failed' || status === 'aborted') await this.retry(childId, retried.useLatest);
   }
 
   // ---- memory ------------------------------------------------------------------------------
@@ -416,9 +521,10 @@ export class WorkflowRuntime {
   async recover(): Promise<number> {
     let resumed = 0;
     for (const { run, snapshot } of await this.ctx.storage.unfinished('workflow')) {
-      const { subject, environment, defs } = snapshot as RunSnapshot;
-      const workflow = subject as Workflow;
       try {
+        if (!snapshot) throw new Error('The definitions of this run do not exist any more');
+        const { subject, environment, defs } = snapshot as RunSnapshot;
+        const workflow = subject as Workflow;
         if (workflow.onRestart === 'abort') throw new Error('The app was closed while the workflow was running');
         const { start, memory } = await this.recall(run.id);
         if (!start) throw new Error('The saved state is missing');
@@ -441,7 +547,15 @@ export class WorkflowRuntime {
 
   /** Runs a failed workflow again from the step that failed, by choice with the current definition. */
   async retry(runId: string, useLatest: boolean): Promise<void> {
-    if (this.entries.has(runId)) throw new AppError('busy', 'The run is still going on');
+    if (this.entries.has(runId) || this.retrying.has(runId)) throw new AppError('busy', 'The run is still going on');
+    this.retrying.add(runId);
+    try {
+      await this.goOn(runId, useLatest);
+    } finally {
+      this.retrying.delete(runId);
+    }
+  }
+  private async goOn(runId: string, useLatest: boolean): Promise<void> {
     const { run, snapshot } = await this.ctx.storage.run(runId);
     if (run.kind !== 'workflow' || !['failed', 'aborted'].includes(run.status))
       throw new AppError('notRetryable', 'Only a workflow that failed can go on');
@@ -452,8 +566,12 @@ export class WorkflowRuntime {
       ? await this.version(run.scenarioId)
       : this.versionOf(old.subject as Workflow, old.environment, old.defs);
     await this.ctx.storage.setRunStatus(runId, 'queued');
-    // The user has looked at what happened, so steps that were cut off may run again.
-    this.enqueue(this.entry(runId, version, start, { records: memory.records, begun: [] }));
+    // The user has looked at what happened, so steps that were cut off may run again, and so may
+    // those that failed without ending the run.
+    const records = memory.records.filter(([, r]) => !r.failed);
+    const entry = this.entry(runId, version, start, { records, begun: [] });
+    entry.retried = { useLatest, children: new Set() };
+    this.enqueue(entry);
     this.pump();
   }
 
@@ -465,6 +583,8 @@ export class WorkflowRuntime {
       entry.session.cancel();
       return true;
     }
+    const suspect = this.suspects.indexOf(entry);
+    if (suspect >= 0) this.suspects.splice(suspect, 1);
     const { id } = entry.version.workflow;
     const line = this.lines.get(id)?.filter((e) => e !== entry) ?? [];
     if (line.length > 0) this.lines.set(id, line);

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { channelsOf, validatePipeline } from '../core/graph.ts';
 import { Histogram } from '../core/histogram.ts';
@@ -65,7 +66,16 @@ export class Streams {
     const dir = join(this.ctx.dataDir, 'streams');
     mkdirSync(dir, { recursive: true });
     // IDs may come from an imported file, and a file name must not lead anywhere else.
-    return join(dir, `${pipelineId.replace(/[^\w-]/g, '_')}.db`);
+    const safe = pipelineId.replace(/[^\w-]/g, '_');
+    // Two that differ only in what is not allowed there must not share a file.
+    const mark = safe === pipelineId ? '' : `-${createHash('sha256').update(pipelineId).digest('hex').slice(0, 12)}`;
+    return join(dir, `${safe}${mark}.db`);
+  }
+  /** Stops a stream that does not exist any more, and removes what it kept. */
+  async remove(pipelineId: string): Promise<void> {
+    await this.stop(pipelineId, 'stop', 3000);
+    const file = this.file(pipelineId);
+    for (const end of ['', '-wal', '-shm']) rmSync(`${file}${end}`, { force: true });
   }
 
   // ---- start and stop ----------------------------------------------------------------------
@@ -416,6 +426,7 @@ export class Streams {
     }
   }
   dead(pipelineId: string, limit: number, offset: number, text: string): { total: number; items: DeadLetterRow[] } {
+    const { masker } = this.ctx.pool;
     return this.letters(pipelineId, { total: 0, items: [] as DeadLetterRow[] }, (s) => {
       const { total, items } = s.dead(limit, offset, text);
       return {
@@ -424,10 +435,11 @@ export class Streams {
           const e = JSON.parse(event) as Record<string, unknown>;
           return {
             ...d,
-            payload: this.ctx.pool.masker.value(e.payload),
-            headers: (e.headers as Record<string, string>) ?? {},
-            address: String(e.address ?? ''),
-            correlationId: String(e.correlationId ?? ''),
+            error: masker.text(d.error),
+            payload: masker.value(e.payload),
+            headers: masker.headers((e.headers as Record<string, string>) ?? {}),
+            address: masker.text(String(e.address ?? '')),
+            correlationId: masker.text(String(e.correlationId ?? '')),
             eventTs: Number(e.ts ?? 0),
           };
         }),

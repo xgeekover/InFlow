@@ -30,6 +30,9 @@ class Partition {
   head = 0;
   /** Everything up to here is finished. */
   floor: string | null = null;
+  /** The last one that was read, and the latest time seen. */
+  last: string | null = null;
+  lastTs = 0;
 }
 
 /**
@@ -43,7 +46,7 @@ export class Progress {
   private readonly idle: (() => void)[] = [];
   open = 0;
 
-  begin(partition: string, position: string): Token {
+  begin(partition: string, position: string, ts = 0): Token {
     let p = this.partitions.get(partition);
     if (!p) {
       p = new Partition();
@@ -52,6 +55,8 @@ export class Progress {
     const own = p;
     const place = new Place(position, () => this.finish(partition, own));
     own.places.push(place);
+    own.last = position;
+    if (ts > own.lastTs) own.lastTs = ts;
     this.open++;
     return place;
   }
@@ -80,14 +85,28 @@ export class Progress {
   restore(positions: Record<string, string>) {
     for (const name in positions) this.moved.add(name);
   }
-  floor(partition: string): string | null {
-    return this.partitions.get(partition)?.floor ?? null;
+  /** How far a partition has been read, finished or not. */
+  last(partition: string): string | null {
+    return this.partitions.get(partition)?.last ?? null;
+  }
+  /**
+   * Whether a record was read before. A new connection begins at the last saved position, so it hands
+   * out again what is still on its way here. Later events with lower positions are new ones, from a
+   * source that was made again and counts from the beginning.
+   */
+  knows(partition: string, position: string, ts: number): boolean {
+    const p = this.partitions.get(partition);
+    return p !== undefined && p.last !== null && ts <= p.lastTs && isBefore(position, p.last);
   }
   /** Resolves when nothing is on its way. */
   async settled(): Promise<void> {
     if (this.open > 0) await new Promise<void>((resolve) => this.idle.push(resolve));
   }
 }
+
+/** Positions that are numbers have an order; others are left to the source. */
+const isBefore = (position: string, last: string) =>
+  /^\d+$/.test(position) && /^\d+$/.test(last) && BigInt(position) <= BigInt(last);
 
 /** Finished together with everything that went into it, such as the events of a window. */
 export class GroupToken implements Token {

@@ -36,6 +36,8 @@ export interface SourceDeps {
   settings: { pipelineId: string; inboxSize: number; retentionMs: number; buffer: number };
   env: Record<string, string>;
   sinceTs: number | null;
+  /** How far this stream had read before the connection was lost. What it read is still on its way. */
+  resume(partition: string): string | null;
   /** The connection is gone and has to be made again. */
   lost(reason: string): void;
   dropped(count: number): void;
@@ -109,6 +111,11 @@ interface Arrival {
   failed(e: unknown): void;
 }
 const FORGET_MS = 10_000;
+/** Senders that are kept waiting for room, and what they may hold in memory meanwhile. */
+const MAX_PARKED = 1000;
+const MAX_PARKED_BYTES = 64 * 1024 * 1024;
+/** The sender must not believe that the event arrived. Adapters pass that on in their own way. */
+class NotKept extends Error {}
 
 /**
  * Events that arrive once. They are written to disk before the sender hears that they arrived, and
@@ -126,6 +133,7 @@ class InboxReader implements Source {
   private forgotten = 0;
   private readonly readers: (() => void)[] = [];
   private readonly room: (() => void)[] = [];
+  private parkedBytes = 0;
   private closed = false;
 
   constructor(deps: SourceDeps) {
@@ -138,7 +146,7 @@ class InboxReader implements Source {
     const { store, adapter, spec, data } = deps;
     const saved = Number(store.position(this.partition) ?? 0);
     this.processed = deps.sinceTs === null ? saved : Math.min(saved, store.before(deps.sinceTs));
-    this.cursor = this.processed;
+    this.cursor = Number(deps.resume(this.partition) ?? this.processed);
     this.waiting = store.waiting(this.cursor);
     const key = adapter.manifest.source!.addressKey;
     const config = key && data.address ? { ...spec.config, [key]: data.address } : spec.config;
@@ -147,6 +155,7 @@ class InboxReader implements Source {
       lost: (reason: string) => deps.lost(reason),
       dataDir: spec.dataDir,
       oneAtATime: true,
+      session: `flowcraft-${store.installation().slice(0, 13)}-${deps.nodeId}`,
     };
     if (data.listen && !adapter.createSimulator) throw new Error(`${adapter.manifest.label} cannot listen`);
     this.endpoint = data.listen ? adapter.createSimulator!(config, ctx) : adapter.createClient(config, ctx);
@@ -156,36 +165,39 @@ class InboxReader implements Source {
   /** Answers when the event is on disk. That answer is what a sender with an own queue waits for. */
   private async receive(m: Inbound): Promise<OperationResult | undefined> {
     const { deps } = this;
-    if (this.closed) return { status: '503', headers: {} };
+    if (this.closed) throw new NotKept('The stream is not receiving');
     if (this.waiting + this.arrivals.length >= deps.settings.inboxSize) {
       if (deps.data.overflow === 'dropNewest') {
         deps.dropped(1);
         return { status: '503', headers: {} };
       }
       if (deps.data.overflow === 'block') {
+        const bytes = m.payload instanceof Uint8Array ? m.payload.byteLength : 0;
+        if (this.room.length >= MAX_PARKED || this.parkedBytes + bytes > MAX_PARKED_BYTES) {
+          deps.dropped(1);
+          return { status: '503', headers: {} };
+        }
+        this.parkedBytes += bytes;
         await new Promise<void>((resolve) => this.room.push(resolve));
-        if (this.closed) return { status: '503', headers: {} };
+        this.parkedBytes -= bytes;
+        if (this.closed) throw new NotKept('The stream is not receiving');
       }
     }
     const payload = m.payload instanceof Uint8Array ? m.payload : (JSON.stringify(m.payload) ?? null);
-    try {
-      await new Promise<void>((kept, failed) => {
-        this.arrivals.push({
-          row: {
-            ts: Date.now(),
-            operation: m.operation,
-            address: m.address,
-            headers: JSON.stringify(maskHeadersOut(m.headers)),
-            payload,
-          },
-          kept,
-          failed,
-        });
-        this.flush();
+    await new Promise<void>((kept, failed) => {
+      this.arrivals.push({
+        row: {
+          ts: Date.now(),
+          operation: m.operation,
+          address: m.address,
+          headers: JSON.stringify(maskHeadersOut(m.headers)),
+          payload,
+        },
+        kept,
+        failed: (e) => failed(new NotKept(`The event could not be kept: ${(e as Error).message}`)),
       });
-    } catch {
-      return { status: '500', headers: {} };
-    }
+      this.flush();
+    });
     return { status: '202', headers: {} };
   }
   /** Whatever arrived within one turn is written in one transaction. */
@@ -200,6 +212,9 @@ class InboxReader implements Source {
       try {
         this.deps.store.receive(batch.map((a) => a.row));
       } catch (e) {
+        // A new connection is where a sender with an own queue begins again with what was not kept.
+        this.deps.dropped(batch.length);
+        this.deps.lost(`Events cannot be kept: ${(e as Error).message}`);
         for (const a of batch) a.failed(e);
         return;
       }
@@ -223,11 +238,14 @@ class InboxReader implements Source {
     let rows = this.deps.store.next(this.cursor, max);
     if (rows.length === 0) {
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, waitMs);
-        this.readers.push(() => {
+        const wake = () => {
           clearTimeout(timer);
+          const i = this.readers.indexOf(wake);
+          if (i >= 0) this.readers.splice(i, 1);
           resolve();
-        });
+        };
+        const timer = setTimeout(wake, waitMs);
+        this.readers.push(wake);
       });
       rows = this.deps.store.next(this.cursor, max);
     }
@@ -295,8 +313,8 @@ class PollReader implements Source {
   }
   async open() {
     const saved = this.deps.sinceTs === null ? this.deps.store.position(this.partition) : null;
-    this.cursor =
-      saved === null ? first(renderText(this.deps.data.cursorStart, { env: this.deps.env })) : JSON.parse(saved);
+    const at = this.deps.resume(this.partition) ?? saved;
+    this.cursor = at === null ? first(renderText(this.deps.data.cursorStart, { env: this.deps.env })) : JSON.parse(at);
     await this.endpoint.open();
   }
   async read(max: number, waitMs: number): Promise<SourceRecord[]> {

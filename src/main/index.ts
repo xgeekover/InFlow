@@ -42,7 +42,10 @@ else void start();
 async function start() {
   await app.whenReady();
   const vault = new SecretVault();
-  const engine = new EngineProcess(app.getPath('userData'), vault);
+  const args = [app.getPath('userData')];
+  // Not for a folder that was chosen on purpose, such as the one of a check.
+  if (!dataArg) args.push(join(app.getPath('appData'), 'MES Integration Workbench', 'workbench.db'));
+  const engine = new EngineProcess(args, vault);
 
   if (selfCheck) {
     app.exit(await runSelfCheck(engine, vault, selfCheck));

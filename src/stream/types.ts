@@ -30,13 +30,15 @@ export interface StreamEvent {
   correlationId: string;
   /** `partition:position`, for messages to the user. */
   origin: string;
+  /** Which connection it came from. Together with `origin` nothing else has the same name. */
+  source: string;
   token: Token;
   traced: boolean;
-  /** Set when it comes back from the dead letters. */
-  deadId?: number;
+  /** Set when it comes back from the dead letters. `failed` once it has ended there again. */
+  dead?: { id: number; failed: boolean };
 }
 /** An event as it is kept with the dead letters. */
-export type KeptEvent = Omit<StreamEvent, 'token' | 'traced' | 'deadId'>;
+export type KeptEvent = Omit<StreamEvent, 'token' | 'traced' | 'dead'>;
 
 export type StreamState = 'starting' | 'running' | 'waiting' | 'draining' | 'stopped' | 'failed';
 

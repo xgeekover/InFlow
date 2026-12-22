@@ -21,6 +21,27 @@ export function nextTimes(schedule: Pick<Schedule, 'kind' | 'cron' | 'timezone' 
 const cronOf = (s: Pick<Schedule, 'cron' | 'timezone'>) =>
   new Cron(s.cron, { paused: true, ...(s.timezone ? { timezone: s.timezone } : {}) });
 
+/** Node counts milliseconds of a timer in 31 bits. Anything longer would fire at once. */
+const MAX_TIMER = 2 ** 31 - 1;
+/** Calls at `from` plus every multiple of `ms` that is still to come. */
+function every(ms: number, from: number, call: () => void): () => void {
+  let timer: NodeJS.Timeout;
+  const next = () => from + (Math.floor((Date.now() - from) / ms) + 1) * ms;
+  const wait = (at: number) => {
+    const left = at - Date.now();
+    timer = setTimeout(
+      () => {
+        if (at - Date.now() > 0) return wait(at);
+        wait(next());
+        call();
+      },
+      Math.min(Math.max(left, 0), MAX_TIMER),
+    );
+  };
+  wait(next());
+  return () => clearTimeout(timer);
+}
+
 interface Active {
   text: string;
   stop(): void;
@@ -57,6 +78,8 @@ export class Schedules {
         a.stop();
         this.active.delete(key);
       }
+    // What was switched off in between has missed nothing.
+    for (const key of Object.keys(this.last)) if (!wanted.has(key)) delete this.last[key];
     for (const [key, { workflow, schedule }] of wanted) {
       if (this.active.has(key)) continue;
       try {
@@ -70,8 +93,8 @@ export class Schedules {
 
   private activate(key: string, workflowId: string, schedule: Schedule, first: boolean) {
     const fire = () => this.fire(key, workflowId, schedule);
-    const last = this.last[key];
-    if (first && schedule.missed === 'once' && last !== undefined) {
+    const last = first ? this.last[key] : undefined;
+    if (last !== undefined && schedule.missed === 'once') {
       const due =
         schedule.kind === 'interval' ? last + schedule.everyMs : cronOf(schedule).nextRun(new Date(last))?.getTime();
       if (due !== undefined && due <= Date.now()) fire();
@@ -80,8 +103,7 @@ export class Schedules {
     if (last === undefined) this.note(key);
     let stop: () => void;
     if (schedule.kind === 'interval') {
-      const timer = setInterval(fire, schedule.everyMs);
-      stop = () => clearInterval(timer);
+      stop = every(schedule.everyMs, last ?? Date.now(), fire);
     } else {
       const job = new Cron(schedule.cron, { ...(schedule.timezone ? { timezone: schedule.timezone } : {}) }, fire);
       stop = () => job.stop();

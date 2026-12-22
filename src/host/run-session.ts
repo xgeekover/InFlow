@@ -201,7 +201,8 @@ export class RunSession {
     } catch (e) {
       status = (e as AppError).code === 'cancelled' ? 'cancelled' : 'failed';
       error = (e as Error).message;
-      this.lost = (e as AppError).code === 'workerStopped';
+      this.outOfMemory = (e as AppError).code === 'outOfMemory';
+      this.lost = this.outOfMemory || (e as AppError).code === 'workerStopped';
     } finally {
       clearTimeout(limit);
       clearInterval(flush);
@@ -226,6 +227,8 @@ export class RunSession {
   keepsOpen?: (session: RunSession) => boolean;
   /** The Worker ended before the flow did. */
   lost = false;
+  /** Its Worker used more memory than it may, for this run or for another one. */
+  outOfMemory = false;
   output: unknown = null;
 
   private stored(value: unknown): unknown {

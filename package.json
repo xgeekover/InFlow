@@ -34,6 +34,7 @@
     "@platformatic/kafka": "^2.23.0",
     "croner": "^11.2.0",
     "drizzle-orm": "^0.45.4",
+    "fflate": "^0.8.4",
     "iconv-lite": "^0.7.3",
     "mqtt": "^5.18.1",
     "mysql2": "^3.27.0",

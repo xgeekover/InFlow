@@ -115,6 +115,11 @@ export interface EndpointContext {
    * that is what slows down the sender.
    */
   oneAtATime?: boolean;
+  /**
+   * A name that stays the same over restarts. Where the other side can keep messages for a client
+   * that is away, it should do so under this name. Set by streams.
+   */
+  session?: string;
 }
 
 /** One result per operation, in order. An Error says that this one operation failed. */

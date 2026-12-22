@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import mqtt, { type IPublishPacket, type MqttClient } from 'mqtt';
 import type {
   BatchResult,
@@ -13,6 +13,20 @@ import { listOf, tlsOptions } from '../fields.ts';
 import { mqttManifest } from './manifest.ts';
 
 type Qos = 0 | 1 | 2;
+/** For how long a broker keeps messages for a stream that is not running. */
+const SESSION_SECONDS = 7 * 24 * 3600;
+
+/**
+ * The broker also keeps the subscriptions of a session, so other topics need another name. Short,
+ * because MQTT 3.1.1 promises no more than 23 characters.
+ */
+const nameOf = (session: string | undefined, topics: string[]) =>
+  session === undefined
+    ? `flowcraft-${randomUUID().slice(0, 8)}`
+    : `flow-${createHash('sha256')
+        .update(JSON.stringify([session, topics]))
+        .digest('hex')
+        .slice(0, 18)}`;
 
 /** The peer and the simulated system are both clients of the same broker. */
 class MqttEndpoint implements Endpoint {
@@ -25,18 +39,41 @@ class MqttEndpoint implements Endpoint {
     this.ctx = ctx;
   }
   async open() {
-    const { config } = this;
+    const { config, ctx } = this;
+    const version = config.version === '3.1.1' ? 4 : 5;
+    const topics = listOf(config.subscribe);
     const client = mqtt.connect(String(config.url), {
-      protocolVersion: config.version === '3.1.1' ? 4 : 5,
-      clientId: config.clientId ? String(config.clientId) : `flowcraft-${randomUUID().slice(0, 8)}`,
+      protocolVersion: version,
+      clientId: String(config.clientId || nameOf(ctx.session, topics)),
       ...(config.username ? { username: String(config.username) } : {}),
       ...(config.password ? { password: String(config.password) } : {}),
       connectTimeout: Number(config.connectTimeoutMs ?? 5000),
       // The runtime reconnects, so that every protocol reports a lost connection the same way.
       reconnectPeriod: 0,
-      clean: true,
+      // With a session the broker keeps what arrives while this client is away.
+      clean: ctx.session === undefined,
+      ...(ctx.session !== undefined && version === 5 ? { properties: { sessionExpiryInterval: SESSION_SECONDS } } : {}),
       ...tlsOptions(config),
     });
+    const receive = (topic: string, body: Buffer, packet: IPublishPacket) => {
+      const props = packet.properties?.userProperties ?? {};
+      const headers = Object.fromEntries(
+        Object.entries(props).map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : String(v)]),
+      );
+      return ctx.receive({ operation: 'message', address: topic, headers, payload: body });
+    };
+    // Before the connection is there: a broker with a session sends what it kept at once.
+    if (ctx.oneAtATime)
+      // It gets its acknowledgement, and sends more, only when the message was taken care of. One
+      // that was not is never acknowledged, so it comes again with the next connection.
+      client.handleMessage = (packet, done) => {
+        const m = packet as IPublishPacket;
+        receive(m.topic, m.payload as Buffer, m).then(
+          () => done(),
+          (e: Error) => done(e),
+        );
+      };
+    else client.on('message', (topic, body, packet) => void receive(topic, body, packet));
     try {
       await new Promise<void>((resolve, reject) => {
         client.once('connect', () => resolve());
@@ -44,24 +81,6 @@ class MqttEndpoint implements Endpoint {
         client.once('close', () => reject(new Error('The broker closed the connection')));
       });
       client.on('error', () => {});
-      const receive = (topic: string, body: Buffer, packet: IPublishPacket) => {
-        const props = packet.properties?.userProperties ?? {};
-        const headers = Object.fromEntries(
-          Object.entries(props).map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : String(v)]),
-        );
-        return this.ctx.receive({ operation: 'message', address: topic, headers, payload: body });
-      };
-      if (this.ctx.oneAtATime)
-        // The broker gets its acknowledgement, and sends more, only when the message was taken care of.
-        client.handleMessage = (packet, done) => {
-          const m = packet as IPublishPacket;
-          receive(m.topic, m.payload as Buffer, m).then(
-            () => done(),
-            (e: Error) => done(e),
-          );
-        };
-      else client.on('message', (topic, body, packet) => void receive(topic, body, packet));
-      const topics = listOf(config.subscribe);
       if (topics.length > 0) {
         const granted = await client.subscribeAsync(topics, { qos: Number(config.qos ?? 1) as Qos });
         const refused = granted.filter((g) => g.qos >= 128).map((g) => g.topic);

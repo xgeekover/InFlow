@@ -28,6 +28,7 @@ import { createProvider } from './ai/provider.ts';
 import { HostContext } from './context.ts';
 import type { DataEvents } from './data-plane.ts';
 import { EndpointPool, type Lease } from './endpoint-pool.ts';
+import { type Spawn, spawnHere } from './exec-spawn.ts';
 import { dedicated, SharedWorkers } from './executor.ts';
 import type { DataLink } from './jobs.ts';
 import { Lines } from './lines.ts';
@@ -73,6 +74,8 @@ export interface ControlPlaneDeps {
   emit<K extends EventName>(name: K, data: Events[K]): void;
   /** Connects to the process that runs streams, lines and load tests. */
   data(events: DataEvents): DataLink;
+  /** Where the Workers for scenarios and workflows are started. In this process when left out. */
+  spawn?: Spawn;
   dataDir: string;
 }
 
@@ -129,13 +132,14 @@ export class ControlPlane {
     });
     const { ctx } = this;
     const flows = (memoryMb: number) => ({ filesRoot: ctx.filesRoot, memoryMb });
-    this.workers = new SharedWorkers(() => ({
+    const spawn = this.deps.spawn ?? spawnHere;
+    this.workers = new SharedWorkers(spawn, () => ({
       ...flows(ctx.limits.workflowMemoryMb),
       workers: ctx.limits.workflowWorkers,
     }));
     this.scenarios = new ScenarioRuns(
       ctx,
-      dedicated(() => flows(ctx.limits.scenarioMemoryMb)),
+      dedicated(spawn, () => flows(ctx.limits.scenarioMemoryMb)),
       (runId, environmentId) => this.services(runId, environmentId),
       async (runId) => {
         // A test that ends early must not leave its streams and lines running.
@@ -211,7 +215,15 @@ export class ControlPlane {
         return true;
       },
     });
-    this.workflows = new WorkflowRuntime(this.ctx, this.workers, cipher);
+    this.workflows = new WorkflowRuntime(
+      this.ctx,
+      this.workers,
+      dedicated(this.deps.spawn ?? spawnHere, () => ({
+        filesRoot: this.ctx.filesRoot,
+        memoryMb: this.ctx.limits.workflowMemoryMb,
+      })),
+      cipher,
+    );
     this.schedules = new Schedules(this.ctx, this.workflows);
     await this.dropUnusedSecrets();
     await this.workflows.recover();
@@ -262,14 +274,16 @@ export class ControlPlane {
       line: (r, signal) => this.lines.serve(r, runId, environmentId, signal),
       load: (r, signal) => this.loads.serve(r.loadTestId, runId, environmentId, signal),
       workflow: async (r, signal) => {
-        const { runId: child, done } = await this.workflows.start({
+        const request = {
           workflowId: r.workflowId,
           input: r.input,
           origin: `run ${runId}`,
           correlationId: r.correlationId,
           requestKey: r.requestKey,
           depth: 1,
-        });
+        };
+        const [one] = await this.workflows.startMany([request], signal, r.wait);
+        const { runId: child, done } = one!;
         return r.wait ? untilAborted(done, signal) : { runId: child, status: 'queued', output: null, error: '' };
       },
     };
@@ -283,6 +297,8 @@ export class ControlPlane {
   }
 
   private async secrets(ids: string[]): Promise<Record<string, string>> {
+    // The key of the workflow states is kept in the same place, but it is nobody's password.
+    if (ids.includes(STATE_KEY)) throw new AppError('forbidden', 'This is not a password');
     const stored = new Map((await this.deps.storage.secretsOf(ids)).map((s) => [s.id, s.ciphertext]));
     const values = await this.deps.resolveSecrets(ids.map((id) => ({ id, ciphertext: stored.get(id) ?? null })));
     if (ids.some((id) => values[id] === undefined))
@@ -310,6 +326,7 @@ export class ControlPlane {
     },
     'entity.remove': async ({ kind, id }: { kind: EntityKind; id: string }) => {
       await this.deps.storage.remove(kind, id);
+      if (kind === 'pipelines') await this.streams.remove(id);
       await this.changed(kind);
       return null;
     },
@@ -460,8 +477,11 @@ export class ControlPlane {
       await this.streams.fault(q.pipelineId, q.nodeId, q.spec);
       return null;
     },
-    'dlq.list': async (q: { pipelineId: string; text: string; limit: number; offset: number }) =>
-      this.streams.dead(q.pipelineId, q.limit, q.offset, q.text),
+    'dlq.list': async (q: { pipelineId: string; text: string; limit: number; offset: number }) => {
+      // Masking needs to know the passwords, also when nothing has connected since the start.
+      await this.pool.learnSecrets((await this.deps.storage.list('channels')) as Channel[]);
+      return this.streams.dead(q.pipelineId, q.limit, q.offset, q.text);
+    },
     'dlq.retry': async ({ pipelineId, ids }: { pipelineId: string; ids: number[] | null }) => ({
       count: this.streams.retryDead(pipelineId, ids),
     }),

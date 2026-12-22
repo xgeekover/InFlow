@@ -26,6 +26,14 @@ function bind(request: Request, binds: Binds) {
     );
 }
 
+/** Without a zone where the column has none, and with everything below the millisecond. */
+function timeOf(value: Date & { nanosecondsDelta?: number }, type: string): string {
+  if (type === 'Date') return value.toISOString().slice(0, 10);
+  const delta = Math.round((value.nanosecondsDelta ?? 0) * 1e7);
+  const more = delta > 0 ? String(delta).padStart(4, '0') : '';
+  return `${value.toISOString().slice(0, -1)}${more}${type === 'DateTimeOffset' ? 'Z' : ''}`;
+}
+
 class MssqlDriver implements Driver {
   private readonly pool: Pool<Tracked>;
 
@@ -126,10 +134,17 @@ class MssqlDriver implements Driver {
           const cancel = () => c.cancel();
           signal.addEventListener('abort', cancel, { once: true });
           bind(request, binds);
-          request.on('row', (columns: { metadata: { colName: string }; value: unknown }[]) => {
+          request.on('row', (columns: { metadata: { colName: string; type: { name: string } }; value: unknown }[]) => {
             seen++;
             if (rows.length < maxRows)
-              rows.push(Object.fromEntries(columns.map((col) => [col.metadata.colName, col.value])));
+              rows.push(
+                Object.fromEntries(
+                  columns.map(({ metadata, value }) => [
+                    metadata.colName,
+                    value instanceof Date ? timeOf(value, metadata.type.name) : value,
+                  ]),
+                ),
+              );
           });
           c.execSql(request);
         }),

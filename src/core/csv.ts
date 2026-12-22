@@ -35,8 +35,11 @@ export function parseCsv(text: string, delimiter = ','): string[][] {
   return rows;
 }
 
-const text = (v: unknown): string =>
-  v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+const text = (v: unknown): string => {
+  if (v === null || v === undefined) return '';
+  if (v instanceof Date) return v.toISOString();
+  return typeof v === 'object' ? JSON.stringify(v) : String(v);
+};
 
 export function formatCsv(rows: unknown[][], delimiter = ','): string {
   return rows

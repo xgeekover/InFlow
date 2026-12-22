@@ -3,11 +3,19 @@ import { type FlowBundle, GraphExecution, type GraphJob } from '../../engine/gra
 import type { StepRecord } from '../../engine/services.ts';
 import type { StepResult, TraceMessage } from '../../shared/model.ts';
 import { Rpc } from '../../shared/rpc.ts';
+import type { ExecData } from '../exec-spawn.ts';
 import { FileStore } from '../files.ts';
 
 /** Runs flows away from the engine's own thread: one test run, or many workflow runs side by side. */
 const port = parentPort!;
-const files = new FileStore((workerData as { filesRoot: string }).filesRoot);
+const { filesRoot, memoryMb } = workerData as ExecData;
+// A document takes several times its size once it is taken apart.
+let lastLock = 0;
+const files = new FileStore(filesRoot, (memoryMb / 8) * 1024 * 1024, async (paths) => {
+  const id = ++lastLock;
+  await rpc.call('lock', { id, paths });
+  return () => rpc.emit('unlock', id);
+});
 const bundles = new Map<string, FlowBundle>();
 const running = new Map<string, GraphExecution>();
 
@@ -39,19 +47,20 @@ const steps = batched<{ runId: string; step: StepResult }>((items) => rpc.emit('
 
 type Saving = { runId: string; key: string; record: StepRecord | null };
 let saving: Saving[] = [];
-let saved: Promise<void> | null = null;
+let saved: Promise<(string | null)[]> | null = null;
 /** Records made within the same turn, also those of other runs, are written in one transaction. */
-function save(item: Saving): Promise<void> {
-  saving.push(item);
+async function save(item: Saving): Promise<void> {
+  const at = saving.push(item) - 1;
   saved ??= new Promise((resolve, reject) => {
     setImmediate(() => {
       const items = saving;
       saving = [];
       saved = null;
-      rpc.call<void>('record', items).then(resolve, reject);
+      rpc.call<(string | null)[]>('record', items).then(resolve, reject);
     });
   });
-  return saved;
+  const error = (await saved)[at];
+  if (error) throw new Error(error);
 }
 
 const rpc: Rpc = new Rpc(port, {

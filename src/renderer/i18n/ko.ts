@@ -677,10 +677,14 @@ const ko = {
     passed: '성공',
     failed: '실패',
     resources: '자원',
-    process: { main: '앱', ui: '화면', engine: '업무 엔진', data: '스트림 엔진', other: '그 밖' } as Record<
-      string,
-      string
-    >,
+    process: {
+      main: '앱',
+      ui: '화면',
+      engine: '제어 엔진',
+      runs: '시나리오·업무 흐름 실행',
+      data: '스트림 엔진',
+      other: '그 밖',
+    } as Record<string, string>,
     last10: '최근 10분',
     lastHour: '최근 1시간',
     lastDay: '최근 하루',
