@@ -85,6 +85,17 @@ export function makeNode(
     assert: { assertions: [{ left: 'last.status', op: 'eq', right: '' }] },
     condition: { when: { items: [{ left: 'last.status', op: 'eq', right: '' }] } },
     loop: { count: 10 },
+    file: { path: '{{$now yyyyMMdd}}.csv' },
+    workflow: { workflowId: UNSET },
+    pipeline: { pipelineId: UNSET },
+    line: { lineId: UNSET },
+    load: { loadTestId: UNSET },
+    source: { channelId },
+    filter: { when: { items: [{ left: 'payload.', op: 'exists', right: '' }] } },
+    route: { when: { items: [{ left: 'payload.', op: 'eq', right: '' }] } },
+    dedupe: { key: 'payload.id' },
+    sink: { channelId, operation: manifest?.operations.find((o) => o.actors.includes('peer'))?.name ?? UNSET },
+    trigger: { workflowId: UNSET },
   };
   return FlowNode.parse({ id: newId(), kind, x, y, data: data[kind] ?? {} });
 }

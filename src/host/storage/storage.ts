@@ -1,11 +1,12 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { and, asc, count, desc, eq, inArray, ne, or, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
-import type { StepQuery, StepRow, TraceQuery, TraceRow } from '../../shared/ipc.ts';
+import type { RunQuery, StepQuery, StepRow, TraceQuery, TraceRow } from '../../shared/ipc.ts';
 import {
   ENTITIES,
   type EntityKind,
   type EntityOf,
+  type RunKind,
   type RunRecord,
   type RunStatus,
   type RunSummary,
@@ -25,9 +26,18 @@ const TABLES = {
   mappings: t.mappings,
   environments: t.environments,
   scenarios: t.scenarios,
+  workflows: t.workflows,
+  pipelines: t.pipelines,
+  lines: t.lines,
+  loadTests: t.loadTests,
 } as const;
+const DOCUMENTS: EntityKind[] = ['workflows', 'pipelines', 'lines', 'loadTests'];
 
 function toRow(kind: EntityKind, entity: Record<string, unknown>): Record<string, unknown> {
+  if (DOCUMENTS.includes(kind)) {
+    const { id, name, ...definition } = entity;
+    return { id, name, definition };
+  }
   if (kind === 'schemas') {
     const { id, name, format, ...definition } = entity;
     return { id, name, format, definition };
@@ -62,6 +72,8 @@ export class Storage {
   private readonly orm: Orm;
   private readonly insertTrace: StatementSync;
   private readonly insertStep: StatementSync;
+  private readonly upsertState: StatementSync;
+  private readonly insertRun: StatementSync;
 
   constructor(file: string) {
     const { db, orm } = openDatabase(file);
@@ -75,6 +87,11 @@ export class Storage {
       `INSERT INTO step_results (run_id, node_id, kind, label, iteration, status, started_at, duration_ms, attempts, correlation_id, message, detail)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
+    this.insertRun = db.prepare(
+      `INSERT OR IGNORE INTO runs (id, kind, origin, scenario_id, scenario_name, environment_id, environment_name, mode, status, started_at, snapshot)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    this.upsertState = db.prepare('INSERT OR REPLACE INTO run_state (run_id, key, value) VALUES (?, ?, ?)');
   }
   close() {
     this.db.close();
@@ -143,32 +160,156 @@ export class Storage {
   async createRun(run: RunRecord, snapshot: unknown): Promise<void> {
     await this.orm.insert(t.runs).values({ ...run, snapshot });
   }
+  saveSnapshot(id: string, data: unknown): void {
+    this.db.prepare('INSERT OR IGNORE INTO snapshots (id, data) VALUES (?, ?)').run(id, JSON.stringify(data));
+  }
+  /**
+   * Many runs with their first state in one transaction. Gives back the IDs that were new: asking
+   * twice for the same run does not start it twice.
+   */
+  createRuns(items: { run: RunRecord; snapshotId: string; state: Uint8Array }[]): string[] {
+    const created: string[] = [];
+    this.db.exec('BEGIN');
+    try {
+      for (const { run: r, snapshotId, state } of items) {
+        const { changes } = this.insertRun.run(
+          r.id,
+          r.kind,
+          r.origin,
+          r.scenarioId,
+          r.scenarioName,
+          r.environmentId,
+          r.environmentName,
+          r.mode,
+          r.status,
+          r.startedAt,
+          JSON.stringify({ $ref: snapshotId }),
+        );
+        if (changes === 0) continue;
+        created.push(r.id);
+        this.upsertState.run(r.id, '@start', state);
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return created;
+  }
+  private resolved(snapshot: unknown): unknown {
+    const ref = (snapshot as { $ref?: string } | null)?.$ref;
+    if (ref === undefined) return snapshot;
+    const row = this.db.prepare('SELECT data FROM snapshots WHERE id = ?').get(ref) as { data: string } | undefined;
+    if (!row) throw new AppError('notFound', 'The definitions of this run do not exist any more');
+    return JSON.parse(row.data);
+  }
   async finishRun(id: string, status: RunStatus, finishedAt: number, summary: RunSummary | null): Promise<void> {
     await this.orm.update(t.runs).set({ status, finishedAt, summary }).where(eq(t.runs.id, id));
   }
-  /** Runs left behind by a crash can never finish on their own. */
+  /** Runs left behind by a crash can never finish on their own, except workflows, which have a saved state. */
   async abortStaleRuns(): Promise<void> {
     await this.orm
       .update(t.runs)
       .set({ status: 'aborted', finishedAt: Date.now() })
-      .where(eq(t.runs.status, 'running'));
+      .where(and(inArray(t.runs.status, ['running', 'queued']), ne(t.runs.kind, 'workflow')));
   }
-  async runs(limit: number, offset: number): Promise<{ total: number; items: RunRecord[] }> {
+  async setRunStatus(id: string, status: RunStatus): Promise<void> {
+    await this.orm.update(t.runs).set({ status, finishedAt: null }).where(eq(t.runs.id, id));
+  }
+  async unfinished(kind: RunKind): Promise<{ run: RunRecord; snapshot: unknown }[]> {
+    const rows = await this.orm
+      .select()
+      .from(t.runs)
+      .where(and(eq(t.runs.kind, kind), inArray(t.runs.status, ['running', 'queued'])))
+      .orderBy(asc(t.runs.startedAt));
+    return rows.map(({ snapshot, ...run }) => ({ run: run as RunRecord, snapshot: this.resolved(snapshot) }));
+  }
+  /** Old finished runs of one kind, beyond the number that is kept. */
+  prune(kind: RunKind, keep: number, liveSnapshots: string[] = []): number {
+    const removed = Number(
+      this.db
+        .prepare(
+          `DELETE FROM runs WHERE id IN (
+             SELECT id FROM runs WHERE kind = ? AND status NOT IN ('running', 'queued') ORDER BY started_at DESC LIMIT -1 OFFSET ?)`,
+        )
+        .run(kind, keep).changes,
+    );
+    if (removed > 0)
+      this.db
+        .prepare(
+          `DELETE FROM snapshots
+           WHERE id NOT IN (SELECT json_extract(snapshot, '$."$ref"') FROM runs WHERE snapshot LIKE '{"$ref"%')
+             AND id NOT IN (SELECT value FROM json_each(?))`,
+        )
+        .run(JSON.stringify(liveSnapshots));
+    return removed;
+  }
+
+  // ---- workflow state ----------------------------------------------------------------------
+
+  saveState(items: { runId: string; key: string; value: Uint8Array }[]): void {
+    this.db.exec('BEGIN');
+    try {
+      for (const i of items) this.upsertState.run(i.runId, i.key, i.value);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  state(runId: string): { key: string; value: Uint8Array }[] {
+    return this.db.prepare('SELECT key, value FROM run_state WHERE run_id = ?').all(runId) as never;
+  }
+  dropState(runId: string, keepOutcome = false): void {
+    this.db
+      .prepare(`DELETE FROM run_state WHERE run_id = ?${keepOutcome ? " AND key <> '@outcome'" : ''}`)
+      .run(runId);
+  }
+
+  // ---- measurements ------------------------------------------------------------------------
+
+  addMetrics(items: { subject: string; ts: number; data: unknown }[]): void {
+    this.db.exec('BEGIN');
+    try {
+      const insert = this.db.prepare('INSERT OR REPLACE INTO metrics (subject, ts, data) VALUES (?, ?, ?)');
+      for (const i of items) insert.run(i.subject, i.ts, jsonOf(i.data));
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  metrics(subject: string, since: number): { ts: number; data: unknown }[] {
+    const rows = this.db
+      .prepare('SELECT ts, data FROM metrics WHERE subject = ? AND ts >= ? ORDER BY ts LIMIT 20000')
+      .all(subject, since) as { ts: number; data: string }[];
+    return rows.map((r) => ({ ts: r.ts, data: JSON.parse(r.data) }));
+  }
+  dropMetrics(before: number): void {
+    this.db.prepare('DELETE FROM metrics WHERE ts < ?').run(before);
+  }
+  async runs(q: RunQuery): Promise<{ total: number; items: RunRecord[] }> {
     const { snapshot: _snapshot, ...columns } = getColumns();
+    const where = and(
+      q.kind ? eq(t.runs.kind, q.kind) : undefined,
+      q.subjectId ? eq(t.runs.scenarioId, q.subjectId) : undefined,
+      q.status ? eq(t.runs.status, q.status) : undefined,
+    );
     const items = (await this.orm
       .select(columns)
       .from(t.runs)
+      .where(where)
       .orderBy(desc(t.runs.startedAt))
-      .limit(limit)
-      .offset(offset)) as RunRecord[];
-    const [total] = await this.orm.select({ n: count() }).from(t.runs);
+      .limit(q.limit)
+      .offset(q.offset)) as RunRecord[];
+    const [total] = await this.orm.select({ n: count() }).from(t.runs).where(where);
     return { total: total!.n, items };
   }
   async run(id: string): Promise<{ run: RunRecord; snapshot: unknown }> {
     const [row] = await this.orm.select().from(t.runs).where(eq(t.runs.id, id));
     if (!row) throw new AppError('notFound', 'The run does not exist');
     const { snapshot, ...run } = row;
-    return { run: run as RunRecord, snapshot };
+    return { run: run as RunRecord, snapshot: this.resolved(snapshot) };
   }
   async removeRun(id: string): Promise<void> {
     await this.orm.delete(t.runs).where(and(eq(t.runs.id, id), ne(t.runs.status, 'running')));
@@ -250,7 +391,7 @@ export class Storage {
   async traces(q: TraceQuery): Promise<{ total: number; items: TraceRow[] }> {
     const c = t.traceMessages;
     const filters: (SQL | undefined)[] = [
-      eq(c.runId, q.runId),
+      q.runId ? eq(c.runId, q.runId) : undefined,
       q.correlationId ? eq(c.correlationId, q.correlationId) : undefined,
       q.channelId ? eq(c.channelId, q.channelId) : undefined,
       q.onlyProblems ? or(ne(c.error, ''), ne(c.faults, [])) : undefined,
@@ -293,6 +434,8 @@ export class Storage {
 function getColumns() {
   const {
     id,
+    kind,
+    origin,
     scenarioId,
     scenarioName,
     environmentId,
@@ -306,6 +449,8 @@ function getColumns() {
   } = t.runs;
   return {
     id,
+    kind,
+    origin,
     scenarioId,
     scenarioName,
     environmentId,

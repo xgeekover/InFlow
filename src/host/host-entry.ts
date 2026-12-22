@@ -39,6 +39,7 @@ const plane = new ControlPlane({
   manifests: MANIFESTS,
   peerConfig,
   resolveSecrets: (items) => rpc.call('secrets.resolve', items),
+  sealSecret: (value) => rpc.call('secrets.seal', value),
   emit: <K extends EventName>(name: K, data: Events[K]) => rpc.emit(name, data),
   dataDir,
 });

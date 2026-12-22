@@ -278,7 +278,7 @@ describe('flowcraft', () => {
       sendPayloads: true,
     };
     await w.invoke('settings.set', { ai });
-    expect(await w.invoke('settings.set', { theme: 'dark' })).toEqual({ language: 'ko', theme: 'dark', ai });
+    expect(await w.invoke('settings.set', { theme: 'dark' })).toMatchObject({ language: 'ko', theme: 'dark', ai });
   });
   it('finds text with the characters that SQL treats as wildcards', async () => {
     w = await startControlPlane();

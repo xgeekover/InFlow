@@ -1,7 +1,10 @@
 import type { ProtocolAdapter } from '../../src/core/port.ts';
 import { EndpointRuntime } from '../../src/engine/endpoint-runtime.ts';
+import { GraphExecution } from '../../src/engine/graph-job.ts';
+import { NO_SERVICES, type Services } from '../../src/engine/services.ts';
 import { EndpointPool } from '../../src/host/endpoint-pool.ts';
-import { RunSession } from '../../src/host/run-session.ts';
+import type { Executor } from '../../src/host/executor.ts';
+import { bundleOf, RunSession } from '../../src/host/run-session.ts';
 import type { StorageClient } from '../../src/host/storage-client.ts';
 import {
   Channel,
@@ -21,7 +24,20 @@ export interface BenchOptions {
   schemas?: unknown[];
   mappings?: unknown[];
   environment?: Partial<Environment>;
+  services?: Partial<Services>;
   resolveSecrets?: (ids: string[]) => Promise<Record<string, string>>;
+}
+
+/** Carries out a flow in the thread of the test. */
+export function inline(): Executor {
+  let current: GraphExecution | null = null;
+  return {
+    run: (bundle, job, link, signal) => {
+      current = new GraphExecution(bundle, job, link, signal);
+      return current.run();
+    },
+    trace: (_, messages) => current?.add(messages),
+  };
 }
 
 /** Runs a scenario with the real session, pool and runtime, but without Workers or a database. */
@@ -40,7 +56,7 @@ export async function bench(options: BenchOptions, scenario: Scenario, onSession
     resolveSecrets:
       options.resolveSecrets ?? (async (ids) => Object.fromEntries(ids.map((id) => [id, `secret-${id}`]))),
     create: (spec, events) => new EndpointRuntime(spec, adapter(spec.channel.protocol), events),
-    onTrace: (m) => session.onTrace(m),
+    onTrace: () => {},
     onState: () => {},
     dataDir: '/tmp',
   });
@@ -53,18 +69,21 @@ export async function bench(options: BenchOptions, scenario: Scenario, onSession
       summary = sum;
     },
   } as unknown as StorageClient;
+  const environment = Environment.parse({ id: 'env', name: 'env', mode: 'simulation', ...options.environment });
+  const defs = {
+    systems: channels.map((c) => System.parse({ id: c.systemId, name: c.systemId, role: 'X' })),
+    channels,
+    schemas: (options.schemas ?? []).map((s) => MessageSchema.parse(s)),
+    interfaces: [],
+    mappings: (options.mappings ?? []).map((m) => Mapping.parse(m)),
+  };
   session = new RunSession({
     runId: 'run',
-    scenario,
-    environment: Environment.parse({ id: 'env', name: 'env', mode: 'simulation', ...options.environment }),
-    defs: {
-      systems: channels.map((c) => System.parse({ id: c.systemId, name: c.systemId, role: 'X' })),
-      channels,
-      schemas: (options.schemas ?? []).map((s) => MessageSchema.parse(s)),
-      interfaces: [],
-      mappings: (options.mappings ?? []).map((m) => Mapping.parse(m)),
-    },
-    manifest: (p) => adapter(p).manifest,
+    kind: 'scenario',
+    bundle: bundleOf('b', scenario, environment, defs, (p) => adapter(p).manifest),
+    timeoutMs: scenario.timeoutMs,
+    executor: inline(),
+    services: { ...NO_SERVICES, ...options.services },
     pool,
     storage,
     progress: () => {},

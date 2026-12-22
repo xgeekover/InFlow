@@ -41,7 +41,7 @@ else void start();
 async function start() {
   await app.whenReady();
   const vault = new SecretVault();
-  const engine = new EngineProcess(app.getPath('userData'), (items) => vault.resolve(items));
+  const engine = new EngineProcess(app.getPath('userData'), vault);
 
   if (selfCheck) {
     app.exit(await runSelfCheck(engine, vault, selfCheck));

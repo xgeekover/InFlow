@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createCodec } from '../../src/core/codec.ts';
 import { evaluateCondition, runAssertions } from '../../src/core/condition.ts';
 import { corruptPayload } from '../../src/core/fault.ts';
-import { validateGraph, validateScenario } from '../../src/core/graph.ts';
+import { validateGraph, validateFlow } from '../../src/core/graph.ts';
 import { matchesPattern } from '../../src/core/regex.ts';
 import { decodeWithSchema, validateMessage } from '../../src/core/schema.ts';
 import { Masker } from '../../src/engine/masking.ts';
@@ -152,7 +152,7 @@ describe('graphs', () => {
   });
   it('refuses variable names that a check would never see', () => {
     const s = scenario(chain({ a: ['set', { values: { status: 'x' } }] }), { variables: { count: '1' } });
-    const found = validateScenario(s, defs, null, []).filter((i) => i.code === 'reservedName');
+    const found = validateFlow(s, defs, null, []).filter((i) => i.code === 'reservedName');
     expect(found.map((i) => i.detail).sort()).toEqual(['count', 'status']);
   });
 });
@@ -488,7 +488,7 @@ describe('AI requests', () => {
       JSON.stringify(
         analysisInput(send, {
           run: { scenarioName: 's', mode: 'real', status: 'failed', summary: null },
-          snapshot: { scenario: scenario(chain({ a: ['set'] })), defs, environment: {} },
+          snapshot: { subject: scenario(chain({ a: ['set'] })), defs, environment: {} },
           failed: [
             step('Unexpected token ], ..."LOT-A1","LOT-B2",]" is not valid JSON'),
             step('The duplicate key value is (LOT-A1, 900101).'),

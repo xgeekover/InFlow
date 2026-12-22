@@ -1,6 +1,6 @@
 import { FlowGraph, type NodeKind, Scenario } from '../../src/shared/model.ts';
 
-type NodeSpec = [kind: NodeKind, data?: Record<string, unknown>, extra?: { continueOnFail?: boolean; label?: string }];
+type NodeSpec = [kind: NodeKind, data?: Record<string, unknown>, extra?: { continueOnFail?: boolean; repeatable?: boolean; label?: string }];
 
 /** `edges` are written as `a>b`, or `c:true>b` to leave from a named output. */
 export function graph(nodes: Record<string, NodeSpec>, edges: string[]): FlowGraph {

@@ -13,6 +13,7 @@ export default defineConfig({
         input: {
           index: src('main/index.ts'),
           host: src('host/host-entry.ts'),
+          'exec-worker': src('host/workers/exec-worker.ts'),
           'endpoint-worker': src('host/workers/endpoint-worker.ts'),
           'storage-worker': src('host/workers/storage-worker.ts'),
           'report-worker': src('host/workers/report-worker.ts'),

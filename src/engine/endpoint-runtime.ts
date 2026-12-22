@@ -258,6 +258,7 @@ export class EndpointRuntime implements EndpointHandle {
     if (decision.delayMs > 0) await sleep(decision.delayMs, signal);
 
     const base = {
+      runId: request.runId ?? NO_RUN,
       operation: request.operation,
       address: request.address,
       correlationId,

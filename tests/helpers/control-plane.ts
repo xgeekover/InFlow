@@ -27,6 +27,7 @@ export async function startControlPlane(dir = mkdtempSync(join(tmpdir(), 'wb-'))
     dataDir: dir,
     resolveSecrets: async (items) =>
       Object.fromEntries(items.flatMap((i) => (secrets.has(i.id) ? [[i.id, secrets.get(i.id)!]] : []))),
+    sealSecret: async () => null,
     emit: (name, data) => {
       events.push({ name, data });
       for (const w of waiting.splice(0)) w();
@@ -50,6 +51,11 @@ export async function startControlPlane(dir = mkdtempSync(join(tmpdir(), 'wb-'))
       await new Promise<void>((r) => waiting.push(r));
     }
   };
+  /** A workflow from start to end. */
+  const workflow = async (workflowId: string, input: Record<string, unknown> = {}) => {
+    const { runId } = await invoke('workflow.start', { workflowId, input });
+    return { ...(await finished(runId)), ...(await invoke('run.get', { runId })) };
+  };
   const execute = async (scenarioId: string, environmentId: string) => {
     const { runId } = await invoke('run.start', { scenarioId, environmentId });
     return { ...(await finished(runId)), ...(await invoke('run.get', { runId })) };
@@ -72,6 +78,7 @@ export async function startControlPlane(dir = mkdtempSync(join(tmpdir(), 'wb-'))
     save,
     finished,
     execute,
+    workflow,
     events,
     secrets,
     dir,

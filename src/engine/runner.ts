@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { evaluateGroup, runAssertions } from '../core/condition.ts';
 import { globMatch } from '../core/glob.ts';
 import { GraphIndex } from '../core/graph.ts';
@@ -29,11 +29,18 @@ import type {
 import { type ChannelPort, RealSystemActs } from './channel-port.ts';
 import type { Journal, JournalEntry } from './journal.ts';
 import { maskHeaders } from './masking.ts';
+import type { Recorder, Services, StepRecord } from './services.ts';
 import type { ExecuteResult } from './types.ts';
 
 export interface RunnerDeps {
   runId: string;
-  scenario: Scenario;
+  scenario: Pick<Scenario, 'variables' | 'graph'>;
+  /** Given by whoever started the run; steps read it as `input`. */
+  input?: Record<string, unknown>;
+  correlationId?: string;
+  services: Services;
+  /** Without one, a run cannot continue after a restart. */
+  recorder?: Recorder;
   environment: Environment;
   defs: Definitions;
   journal: Journal;
@@ -64,9 +71,25 @@ interface Outcome {
   skipped?: boolean;
   /** Error text; the step fails when present. */
   error?: string;
+  /** What later steps can use. */
+  last?: unknown;
+  vars?: Record<string, unknown>;
+  note?: unknown;
 }
 
 class StepFailed extends Error {}
+
+/** Steps that change something outside. What they depend on is saved before, and their result right after. */
+const EFFECTS: FlowNode['kind'][] = ['action', 'file', 'workflow', 'pipeline', 'line', 'load'];
+const ANNOUNCED: FlowNode['kind'][] = [...EFFECTS, 'expect', 'verify', 'delay'];
+
+/** The same place in the same run always gets the same ID, also after a restart. */
+export function derivedId(...parts: string[]): string {
+  const h = createHash('sha256').update(parts.join('\u0000')).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+const INTERRUPTED = 'The app stopped in the middle of this step, and it is set to never run twice. Check what it did.';
 
 const SAMPLE = 20;
 const YIELD_MS = 20;
@@ -78,20 +101,30 @@ export class ScenarioRunner {
   private failures = 0;
   private signal: AbortSignal;
   private yielded = performance.now();
+  private readonly root: string;
+  /** Records on their way to the disk. */
+  private saving = new Set<Promise<void>>();
 
   constructor(deps: RunnerDeps) {
     this.deps = deps;
     this.index = new GraphIndex(deps.scenario.graph);
     this.signal = deps.signal;
+    this.root = deps.correlationId ?? derivedId(deps.runId);
   }
 
-  async run(): Promise<{ status: 'passed' | 'failed'; error: string }> {
+  async run(): Promise<{ status: 'passed' | 'failed'; error: string; scope: Scope; last: unknown }> {
     const start = this.index.start();
     if (!start) throw new Error('The scenario has no start node');
+    // Variables may hold `{{$uuid}}` or the time, so they are remembered like the result of a step.
+    const known = this.deps.recorder?.recall('@variables');
+    const variables =
+      known?.vars ??
+      renderRecord(this.deps.scenario.variables, { env: this.deps.environment.variables, input: this.deps.input });
+    if (!known) this.keep('@variables', { vars: variables });
     const branch: Branch = {
-      scope: { ...renderRecord(this.deps.scenario.variables, { env: this.deps.environment.variables }) },
+      scope: { ...variables, input: this.deps.input ?? {} },
       last: null,
-      correlationId: randomUUID(),
+      correlationId: this.root,
       loop: null,
       iteration: '',
     };
@@ -99,9 +132,37 @@ export class ScenarioRunner {
       await this.runFrom(start.id, branch, null);
     } catch (e) {
       if (!(e instanceof StepFailed)) throw e;
-      return { status: 'failed', error: e.message };
+      await this.settled().catch(() => {});
+      return { status: 'failed', error: e.message, scope: branch.scope, last: branch.last };
     }
-    return { status: this.failures > 0 ? 'failed' : 'passed', error: this.failures > 0 ? 'A step failed' : '' };
+    await this.settled();
+    return {
+      status: this.failures > 0 ? 'failed' : 'passed',
+      error: this.failures > 0 ? 'A step failed' : '',
+      scope: this.view(branch),
+      last: branch.last,
+    };
+  }
+
+  // ---- memory ------------------------------------------------------------------------------
+
+  private keep(key: string, record: StepRecord): Promise<void> {
+    if (!this.deps.recorder) return Promise.resolve();
+    const saved = this.deps.recorder.record(key, record);
+    this.saving.add(saved);
+    // A failed write surfaces in `settled`, before anything depends on it.
+    saved.then(
+      () => this.saving.delete(saved),
+      () => {},
+    );
+    return saved;
+  }
+  private async settled(): Promise<void> {
+    if (this.saving.size > 0) await Promise.all(this.saving);
+  }
+  private apply(branch: Branch, r: Pick<StepRecord, 'last' | 'vars'>) {
+    if ('last' in r) branch.last = r.last;
+    if (r.vars) Object.assign(branch.scope, r.vars);
   }
 
   private async runFrom(startId: string | undefined, branch: Branch, loopId: string | null): Promise<Stop> {
@@ -119,12 +180,11 @@ export class ScenarioRunner {
         return { at: 'end' };
       }
       if (node.kind === 'condition') {
-        let taken = false;
-        await this.step(node, branch, async () => {
-          taken = evaluateGroup(node.data.when, this.view(branch));
-          return { message: String(taken) };
+        const { note } = await this.step(node, branch, async () => {
+          const taken = evaluateGroup(node.data.when, this.view(branch));
+          return { message: String(taken), note: taken };
         });
-        id = this.index.next(id, taken ? 'true' : 'false')[0];
+        id = this.index.next(id, note ? 'true' : 'false')[0];
       } else if (node.kind === 'fork') {
         const stop = await this.fork(node, branch, loopId);
         if (stop.at !== 'join') return stop;
@@ -134,8 +194,8 @@ export class ScenarioRunner {
         if (ended) return { at: 'end' };
         id = this.index.next(id, 'done')[0];
       } else {
-        await this.step(node, branch, () => this.perform(node, branch));
-        id = this.index.next(id)[0];
+        const { via } = await this.step(node, branch, () => this.perform(node, branch));
+        id = this.index.next(id, via)[0];
       }
     }
     return { at: 'end' };
@@ -163,15 +223,15 @@ export class ScenarioRunner {
   private async loop(node: NodeOf<'loop'>, branch: Branch): Promise<boolean> {
     const { data } = node;
     const body = this.index.next(node.id, 'body')[0];
-    let items: unknown[] | null = null;
-    let total = data.kind === 'count' ? data.count : data.maxIterations;
-    await this.step(node, branch, async () => {
+    const { note } = await this.step(node, branch, async () => {
       if (data.kind === 'each') {
-        items = listItems(renderValue(data.list, this.view(branch)), data.list);
-        total = items.length;
+        const list = listItems(renderValue(data.list, this.view(branch)), data.list);
+        return { message: `${list.length}`, note: list };
       }
-      return { message: data.kind === 'while' ? 'while' : `${total}` };
+      return { message: data.kind === 'while' ? 'while' : `${data.count}` };
     });
+    const items = data.kind === 'each' ? ((note as unknown[] | undefined) ?? []) : null;
+    const total = items ? items.length : data.kind === 'count' ? data.count : data.maxIterations;
     const parallel = data.kind === 'while' ? 1 : Math.min(data.concurrency, Math.max(total, 1));
     let next = 0;
     let ended = false;
@@ -185,13 +245,21 @@ export class ScenarioRunner {
           // Overlapping iterations get their own variables; sequential ones build on each other.
           scope: parallel > 1 ? { ...branch.scope } : branch.scope,
           last: branch.last,
-          correlationId: data.newCorrelation ? randomUUID() : branch.correlationId,
+          correlationId: data.newCorrelation
+            ? derivedId(this.root, node.id, branch.iteration, `${index}`)
+            : branch.correlationId,
           loop: { index, item: items ? items[index] : index },
           iteration: branch.iteration ? `${branch.iteration}.${index}` : `${index}`,
         };
-        if (data.kind === 'while' && !evaluateGroup(data.when, this.view(own))) {
-          satisfied = true;
-          return;
+        if (data.kind === 'while') {
+          const key = `${node.id}@${own.iteration}?`;
+          const known = this.deps.recorder?.recall(key);
+          const again = known ? known.note === true : evaluateGroup(data.when, this.view(own));
+          if (!known) this.keep(key, { note: again });
+          if (!again) {
+            satisfied = true;
+            return;
+          }
         }
         const stop = await this.runFrom(body, own, node.id);
         if (parallel === 1) branch.last = own.last;
@@ -237,7 +305,25 @@ export class ScenarioRunner {
     };
   }
 
-  private async step(node: FlowNode, branch: Branch, action: () => Promise<Outcome>): Promise<void> {
+  private async step(
+    node: FlowNode,
+    branch: Branch,
+    action: () => Promise<Outcome>,
+  ): Promise<{ via: 'out' | 'error'; note?: unknown }> {
+    const { recorder } = this.deps;
+    const key = `${node.id}@${branch.iteration}`;
+    const known = recorder?.recall(key);
+    if (known) {
+      this.apply(branch, known);
+      if (known.failed) this.failures++;
+      return { via: known.via ?? 'out', note: known.note };
+    }
+    const effect = EFFECTS.includes(node.kind);
+    if (recorder && effect) {
+      await this.settled();
+      if (!node.repeatable && recorder.interrupted(key)) action = async () => ({ error: INTERRUPTED });
+      else if (!node.repeatable) await recorder.begin(key);
+    }
     const startedAt = Date.now();
     const t0 = performance.now();
     const base = {
@@ -249,7 +335,7 @@ export class ScenarioRunner {
       correlationId: branch.correlationId,
     };
     // Loops can run hundreds of thousands of steps, so only slow ones announce that they started.
-    if (node.kind === 'action' || node.kind === 'expect' || node.kind === 'verify' || node.kind === 'delay')
+    if (ANNOUNCED.includes(node.kind))
       this.deps.onStep({ ...base, status: 'running', durationMs: 0, attempts: 0, message: '', assertions: [] });
     let outcome: Outcome;
     try {
@@ -266,6 +352,7 @@ export class ScenarioRunner {
       (broken.length > 0
         ? broken.map((a) => `${a.name}: expected ${a.expected}, got ${a.actual}`).join('; ')
         : undefined);
+    this.apply(branch, outcome);
     this.deps.onStep({
       ...base,
       status: outcome.skipped ? 'skipped' : error === undefined ? 'passed' : 'failed',
@@ -275,9 +362,28 @@ export class ScenarioRunner {
       assertions,
       ...(outcome.data === undefined ? {} : { data: outcome.data }),
     });
-    if (error === undefined) return;
-    this.failures++;
-    if (!node.continueOnFail) throw new StepFailed(`${node.label || node.kind}: ${error}`);
+    const record: StepRecord = {
+      ...('last' in outcome ? { last: outcome.last } : {}),
+      ...(outcome.vars ? { vars: outcome.vars } : {}),
+      ...(outcome.note === undefined ? {} : { note: outcome.note }),
+    };
+    let via: 'out' | 'error' = 'out';
+    if (error !== undefined) {
+      const handled = this.index.next(node.id, 'error').length > 0;
+      if (handled) {
+        via = 'error';
+        record.vars = { ...record.vars, error: { message: error, step: node.label || node.kind } };
+        branch.scope.error = record.vars.error;
+      } else {
+        this.failures++;
+        record.failed = true;
+        // Not recorded: continuing this run later means trying the failed step again.
+        if (!node.continueOnFail) throw new StepFailed(`${node.label || node.kind}: ${error}`);
+      }
+    }
+    const saved = this.keep(key, { ...record, via });
+    if (effect) await saved;
+    return { via, note: outcome.note };
   }
 
   private perform(node: FlowNode, branch: Branch): Promise<Outcome> {
@@ -295,16 +401,19 @@ export class ScenarioRunner {
         if (!mapping) return Promise.resolve({ error: 'The mapping does not exist' });
         const view = this.view(branch);
         const payload = applyMapping(mapping, renderValue(node.data.input, view), view);
-        branch.scope[node.data.saveAs] = payload;
         const target = this.deps.defs.schemas.find((s) => s.id === mapping.targetSchemaId);
         return Promise.resolve({
+          vars: { [node.data.saveAs]: payload },
           data: { payload: payload },
           ...(target ? { assertions: [schemaAssertion(target, payload)] } : {}),
         });
       }
       case 'set': {
-        for (const [k, v] of Object.entries(node.data.values)) branch.scope[k] = renderValue(v, this.view(branch));
-        return Promise.resolve({});
+        const vars: Record<string, unknown> = {};
+        // A later value may use an earlier one of the same step.
+        for (const [k, v] of Object.entries(node.data.values))
+          vars[k] = renderValue(v, { ...this.view(branch), ...vars });
+        return Promise.resolve({ vars });
       }
       case 'delay':
         return this.sleep(node.data.ms).then(() => ({}));
@@ -314,9 +423,109 @@ export class ScenarioRunner {
         if (!node.data.spec) return Promise.resolve({ error: 'No fault is chosen' });
         return port.injectFault(node.data.spec).then(() => ({ message: node.data.spec!.kind }));
       }
+      case 'file':
+        return this.file(node, branch);
+      case 'workflow':
+        return this.workflow(node, branch);
+      case 'pipeline':
+        return this.service(node, branch, (signal) => {
+          const { pipelineId, action, targetNodeId, spec, timeoutMs } = node.data;
+          return this.deps.services.pipeline({ pipelineId, action, targetNodeId, spec, timeoutMs }, signal);
+        });
+      case 'line':
+        return this.service(node, branch, (signal) => {
+          const { lineId, action, timeoutMs } = node.data;
+          return this.deps.services.line({ lineId, action, timeoutMs }, signal);
+        });
+      case 'load':
+        return this.service(node, branch, (signal) =>
+          this.deps.services.load({ loadTestId: node.data.loadTestId }, signal),
+        );
       default:
         return Promise.resolve({});
     }
+  }
+
+  // ---- files, workflows and the other engines -----------------------------------------------
+
+  private async file(node: NodeOf<'file'>, branch: Branch): Promise<Outcome> {
+    const { data } = node;
+    const view = this.view(branch);
+    const writes = data.operation === 'write' || data.operation === 'append';
+    const path = renderText(data.path, view);
+    const result = await this.deps.services.file(
+      {
+        operation: data.operation,
+        format: data.format,
+        path,
+        target: renderText(data.target, view),
+        delimiter: data.delimiter,
+        header: data.header,
+        encoding: data.encoding,
+        ...(writes ? { content: renderPayload(data.content, view, data.format !== 'text') } : {}),
+      },
+      this.signal,
+    );
+    const last = { payload: result, status: 'ok', address: path };
+    return {
+      last,
+      ...(data.saveAs ? { vars: { [data.saveAs]: last } } : {}),
+      message: `${data.operation} ${path}`,
+      data: { payload: result },
+    };
+  }
+
+  private async workflow(node: NodeOf<'workflow'>, branch: Branch): Promise<Outcome> {
+    const { data } = node;
+    const view = this.view(branch);
+    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(data.timeoutMs)]);
+    let result: Awaited<ReturnType<Services['workflow']>>;
+    try {
+      result = await this.deps.services.workflow(
+        {
+          workflowId: data.workflowId,
+          input: Object.fromEntries(Object.entries(data.input).map(([k, v]) => [k, renderValue(v, view)])),
+          wait: data.wait,
+          correlationId: branch.correlationId,
+          requestKey: `${this.deps.runId}/${node.id}/${branch.iteration}`,
+        },
+        signal,
+      );
+    } catch (e) {
+      this.signal.throwIfAborted();
+      if (signal.aborted) return { error: `The workflow did not finish within ${data.timeoutMs} ms` };
+      throw e;
+    }
+    const last = { payload: result.output, status: result.status, runId: result.runId, error: result.error };
+    const scope = { ...view, last, payload: last.payload, status: last.status };
+    return {
+      last,
+      ...(data.saveAs ? { vars: { [data.saveAs]: last } } : {}),
+      assertions: runAssertions(data.assertions, scope),
+      message: result.status,
+      data: { runId: result.runId, payload: result.output },
+      ...(data.wait && result.status !== 'passed' && data.assertions.length === 0
+        ? { error: result.error || `The workflow ended as ${result.status}` }
+        : {}),
+    };
+  }
+
+  /** Steps that drive another engine answer with figures, and the checks are about those figures. */
+  private async service(
+    node: NodeOf<'pipeline'> | NodeOf<'line'> | NodeOf<'load'>,
+    branch: Branch,
+    ask: (signal: AbortSignal) => Promise<Record<string, unknown>>,
+  ): Promise<Outcome> {
+    const figures = await ask(this.signal);
+    const last = { payload: figures, status: 'ok' };
+    const { assertions, saveAs } = node.data;
+    return {
+      last,
+      ...(saveAs ? { vars: { [saveAs]: last } } : {}),
+      assertions: runAssertions(assertions, { ...this.view(branch), last, payload: figures, ...figures }),
+      message: 'action' in node.data ? node.data.action : '',
+      data: { payload: figures },
+    };
   }
 
   private sleep(ms: number): Promise<void> {
@@ -361,6 +570,7 @@ export class ScenarioRunner {
 
     let attempts = 0;
     let delay = data.retry.delayMs;
+    let saved: unknown = null;
     for (;;) {
       attempts++;
       let result: ExecuteResult | null = null;
@@ -372,7 +582,7 @@ export class ScenarioRunner {
           request,
           AbortSignal.any([this.signal, AbortSignal.timeout(data.timeoutMs)]),
         );
-        const saved = { ...result, request: { address: request.address, payload: request.payload } };
+        saved = { ...result, request: { address: request.address, payload: request.payload } };
         branch.last = saved;
         if (data.saveAs) branch.scope[data.saveAs] = saved;
         assertions = runAssertions(data.assertions, this.view(branch));
@@ -399,6 +609,7 @@ export class ScenarioRunner {
             request: { address: request.address, payload: request.payload },
             response: result ? { ...result, headers: maskHeaders(result.headers), payload: result.payload } : null,
           },
+          ...(saved ? { last: saved, ...(data.saveAs ? { vars: { [data.saveAs]: saved } } : {}) } : {}),
         };
       }
       if (pollUntil > 0) await this.sleep(Math.max(0, Math.min(data.poll.intervalMs, pollUntil - performance.now())));
@@ -479,6 +690,8 @@ export class ScenarioRunner {
       assertions.push(bad ?? schemaAssertion(schema, first!.payload));
     }
     return {
+      last: saved,
+      ...(data.saveAs ? { vars: { [data.saveAs]: saved } } : {}),
       assertions,
       message: `${found.length} · ${first!.address}${data.matchCorrelation && !port.correlates ? ' · any correlation ID' : ''}`,
       data: { address: first!.address, payload: first!.payload },

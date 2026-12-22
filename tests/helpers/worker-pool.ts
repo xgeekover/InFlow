@@ -28,19 +28,22 @@ export function workerPool() {
     pool,
     traces,
     states,
-    open: (
+    open: async (
       channel: Partial<Channel> & { protocol: string },
       side: Side = 'peer',
       binding: 'real' | 'virtual' = 'real',
       defs: Partial<Definitions> = {},
-    ) =>
-      pool.acquire(
-        Channel.parse({ id: 'ch', systemId: 's', name: 'ch', ...channel }),
+    ) => {
+      const { handle } = await pool.acquire({
+        channel: Channel.parse({ id: 'ch', systemId: 's', name: 'ch', ...channel }),
         binding,
         side,
-        { ...EMPTY, ...defs },
-        {},
-      ),
+        defs: { ...EMPTY, ...defs },
+        variables: {},
+        scope: 'test',
+      });
+      return handle;
+    },
     received: async (n: number, side: Side, direction: 'in' | 'out' = 'in') => {
       const find = () => traces.filter((t) => t.side === side && t.direction === direction && t.phase === 'message');
       for (let i = 0; i < 200 && find().length < n; i++) await new Promise((r) => setTimeout(r, 50));

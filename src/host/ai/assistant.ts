@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { graphOf } from '../../core/graph.ts';
 import type { AdapterManifest } from '../../core/port.ts';
 import type { AiSettings, RunSnapshot, StepRow, TraceRow } from '../../shared/ipc.ts';
 import { type Definitions, type FlowNode, NODE_DATA, type RunRecord, Scenario } from '../../shared/model.ts';
@@ -48,6 +49,7 @@ export function analysisInput(
   data: { run: RunRecord; snapshot: RunSnapshot; failed: StepRow[]; problems: TraceRow[] },
 ) {
   const { run, snapshot, failed, problems } = data;
+  const graph = graphOf(snapshot.subject);
   const channel = new Map(snapshot.defs.channels.map((c) => [c.id, c]));
   const system = new Map(snapshot.defs.systems.map((s) => [s.id, s.name]));
   return {
@@ -56,11 +58,11 @@ export function analysisInput(
     status: run.status,
     // The text of a failed check quotes the compared values, so it counts as message content.
     summary: run.summary && { ...run.summary, firstError: sendPayloads ? run.summary.firstError : undefined },
-    flow: snapshot.scenario.graph.nodes.map((n) => ({
+    flow: graph.nodes.map((n) => ({
       id: n.id,
       kind: n.kind,
       name: n.label,
-      next: snapshot.scenario.graph.edges
+      next: graph.edges
         .filter((e) => e.source === n.id)
         .map((e) => (e.handle === 'out' ? e.target : `${e.handle}: ${e.target}`)),
     })),
@@ -81,7 +83,7 @@ export function analysisInput(
             ? { name: a.name, expected: clip(a.expected, 500), actual: clip(a.actual, 500) }
             : {
                 name: checkName(
-                  snapshot.scenario.graph.nodes.find((n) => n.id === s.nodeId),
+                  graph.nodes.find((n) => n.id === s.nodeId),
                   a.name,
                 ),
               },

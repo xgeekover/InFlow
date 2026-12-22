@@ -8,6 +8,8 @@ export interface ExecuteRequest {
   payload: unknown;
   correlationId: string;
   timeoutMs: number;
+  /** Marks the messages of this request as part of a run, where several runs share a connection. */
+  runId?: string;
 }
 export interface ExecuteResult {
   status: string;

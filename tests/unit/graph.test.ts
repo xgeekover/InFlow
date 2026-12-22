@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateGraph, validateScenario } from '../../src/core/graph.ts';
+import { validateGraph, validateFlow } from '../../src/core/graph.ts';
 import { Channel, Environment, type FlowGraph, System } from '../../src/shared/model.ts';
 import { drumNetwork, pigeonPost } from '../helpers/fake-protocol.ts';
 import { chain, graph, scenario } from '../helpers/graph.ts';
@@ -76,7 +76,7 @@ describe('validateGraph', () => {
   ])('reports %s', (_, g, code) => expect(codes(g)).toContain(code));
 });
 
-describe('validateScenario', () => {
+describe('validateFlow', () => {
   const manifests = [pigeonPost().manifest, drumNetwork().manifest];
   const defs = {
     systems: [System.parse({ id: 'mes', name: 'MES', role: 'MES' })],
@@ -90,7 +90,7 @@ describe('validateScenario', () => {
   };
   const env = (mode: string, bindings = {}) => Environment.parse({ id: 'e', name: 'e', mode, bindings });
   const check = (nodes: Parameters<typeof chain>[0], e: Environment | null) =>
-    validateScenario(scenario(chain(nodes)), defs, e, manifests).map((i) => i.code);
+    validateFlow(scenario(chain(nodes)), defs, e, manifests).map((i) => i.code);
 
   it('knows what can be observed on a real system', () => {
     const wait = { w: ['expect', { channelId: 'p', observe: 'received' }] } as Parameters<typeof chain>[0];

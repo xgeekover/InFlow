@@ -78,14 +78,14 @@ describe('flowcraft', () => {
       'system:out:response',
     ]);
     expect((await w.invoke('trace.query', { runId: r.runId, text: 'WO-7"' })).total).toBeGreaterThan(0);
-    expect(r.snapshot.scenario.name).toBe('Orders');
+    expect(r.snapshot.subject.name).toBe('Orders');
     await w.invoke('entity.remove', { kind: 'scenarios', id: 'sc' });
     expect((await w.invoke('run.list', {} as never)).total).toBe(1);
     await w.invoke('run.remove', { runId: r.runId });
     expect((await w.invoke('trace.query', { runId: r.runId })).total).toBe(0);
   });
 
-  it('refuses to start a broken scenario and a second run', async () => {
+  it('refuses to start a broken scenario', async () => {
     const { call } = await setup();
     await w.save('scenarios', {
       id: 'bad',
@@ -95,13 +95,25 @@ describe('flowcraft', () => {
     await expect(w.invoke('run.start', { scenarioId: 'bad', environmentId: 'sim' })).rejects.toMatchObject({
       code: 'invalidScenario',
     });
-    await w.save('scenarios', { id: 'slow', name: 'Slow', graph: chain({ d: ['delay', { ms: 60_000 }] }) });
-    const { runId } = await w.invoke('run.start', { scenarioId: 'slow', environmentId: 'sim' });
-    await expect(w.invoke('run.start', { scenarioId: 'slow', environmentId: 'sim' })).rejects.toMatchObject({
-      code: 'busy',
-    });
-    await w.invoke('run.cancel', { runId });
-    expect((await w.finished(runId)).status).toBe('cancelled');
+  });
+
+  it('runs scenarios side by side, but one after the other on the same channel', async () => {
+    const { call } = await setup();
+    const slow = (extra: Parameters<typeof chain>[0]) => chain({ d: ['delay', { ms: 600 }], ...extra });
+    await w.save('scenarios', { id: 'a', name: 'A', graph: slow({ x: ['action', call] }) });
+    await w.save('scenarios', { id: 'b', name: 'B', graph: slow({ x: ['action', call] }) });
+    await w.save('scenarios', { id: 'c', name: 'C', graph: slow({}) });
+    const start = async (scenarioId: string) =>
+      (await w.invoke('run.start', { scenarioId, environmentId: 'sim' })).runId;
+    const [a, b, c] = [await start('a'), await start('b'), await start('c')];
+    await Promise.all([w.finished(a), w.finished(c)]);
+    expect((await w.invoke('run.get', { runId: b })).run.status).toBe('running');
+    const next = await start('a');
+    expect((await w.invoke('run.get', { runId: next })).run.status).toBe('queued');
+    await w.invoke('run.cancel', { runId: next });
+    expect((await w.finished(next)).status).toBe('cancelled');
+    expect((await w.finished(b)).status).toBe('passed');
+    expect((await w.invoke('trace.query', { runId: b })).total).toBe(4);
   });
 
   it('shares a manually started simulator with a run and keeps it afterwards', async () => {
@@ -256,6 +268,8 @@ describe('flowcraft', () => {
     await w.storage.createRun(
       {
         id: 'x',
+        kind: 'scenario',
+        origin: '',
         scenarioId: 's',
         scenarioName: 's',
         environmentId: 'e',

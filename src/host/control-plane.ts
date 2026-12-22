@@ -1,33 +1,44 @@
-import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
 import { createCodec } from '../core/codec.ts';
-import { validateScenario } from '../core/graph.ts';
+import { type Startable, validateFlow, validatePipeline } from '../core/graph.ts';
 import { applyMapping } from '../core/mapping.ts';
 import type { AdapterManifest, Config } from '../core/port.ts';
 import { encodeWithSchema, validateMessage } from '../core/schema.ts';
+import { untilAborted } from '../engine/abort.ts';
+import { NO_SERVICES, type Services } from '../engine/services.ts';
 import type { EventName, Events, RequestName, Responses, RunSnapshot } from '../shared/ipc.ts';
-import { Settings } from '../shared/ipc.ts';
-import type {
-  Channel,
-  Definitions,
-  EntityKind,
-  EntityOf,
-  Environment,
-  Scenario,
-  TraceMessage,
+import type { Settings } from '../shared/ipc.ts';
+import {
+  type Channel,
+  type EntityKind,
+  type EntityOf,
+  type Pipeline,
+  RUN_KINDS,
+  type Scenario,
+  type Schedule,
+  type TraceMessage,
+  type Workflow,
 } from '../shared/model.ts';
 import { AppError } from '../shared/rpc.ts';
 import { analyzeRun, draftScenario } from './ai/assistant.ts';
 import { createProvider } from './ai/provider.ts';
-import { EndpointPool } from './endpoint-pool.ts';
+import { HostContext } from './context.ts';
+import { EndpointPool, type Lease } from './endpoint-pool.ts';
+import { dedicated, SharedWorkers } from './executor.ts';
 import { writeReport } from './report/writer.ts';
-import { maskedTrace, RunSession } from './run-session.ts';
+import { maskedTrace } from './run-session.ts';
 import { SAMPLE } from './sample.ts';
+import { ScenarioRuns } from './scenarios.ts';
+import { nextTimes, Schedules } from './schedules.ts';
+import { openStateCipher, STATE_KEY } from './state-key.ts';
 import type { StorageClient } from './storage-client.ts';
 import { WorkerEndpoint } from './worker-endpoint.ts';
+import { WorkflowRuntime } from './workflows.ts';
 
 const LIVE_LIMIT = 500;
 const PROBE = '#test';
 const LIVE_PAYLOAD = 4000;
+const TIDY_MS = 10 * 60_000;
 
 /** The live list is only looked at, so large bodies are cut before they are kept. */
 function shortened(m: TraceMessage): TraceMessage {
@@ -42,6 +53,8 @@ export interface ControlPlaneDeps {
   peerConfig(protocol: string, simulatorConfig: Config): Config;
   /** Decryption happens in Main, which alone can reach the OS key store. */
   resolveSecrets(items: { id: string; ciphertext: string | null }[]): Promise<Record<string, string>>;
+  /** Null when this PC has no key store. */
+  sealSecret(value: string): Promise<string | null>;
   emit<K extends EventName>(name: K, data: Events[K]): void;
   dataDir: string;
 }
@@ -51,68 +64,130 @@ type HostRequest = Exclude<RequestName, 'secret.save' | 'secret.status' | 'repor
 /** Use cases of the app. Runs in the engine process, away from the UI. */
 export class ControlPlane {
   private readonly deps: ControlPlaneDeps;
+  private readonly ctx: HostContext;
   private readonly pool: EndpointPool;
-  private readonly manual = new Set<string>();
+  private readonly manual = new Map<string, Promise<Lease>>();
   private readonly live: TraceMessage[] = [];
-  private session: RunSession | null = null;
-  private finished: Promise<void> = Promise.resolve();
+  private readonly scenarios: ScenarioRuns;
+  private readonly workers: SharedWorkers;
+  private workflows!: WorkflowRuntime;
+  private schedules!: Schedules;
+  private watched: string | null = null;
+  private tidying: NodeJS.Timeout | null = null;
 
   constructor(deps: ControlPlaneDeps) {
     this.deps = deps;
     this.pool = new EndpointPool({
-      manifest: (p) => this.manifest(p),
+      manifest: (p) => this.ctx.manifest(p),
       peerConfig: deps.peerConfig,
       resolveSecrets: (ids) => this.secrets(ids),
       create: (spec, events) => new WorkerEndpoint(spec, events),
-      onTrace: (messages) => {
-        const session = this.session;
-        const mine = session ? messages.filter((m) => session.uses(m.channelId)) : [];
-        if (mine.length > 0) session!.onTrace(mine);
-        if (mine.length < messages.length) {
-          this.live.push(
-            ...messages
-              .filter((m) => !m.runId && !m.channelId.endsWith(PROBE))
-              .map((m) => shortened(maskedTrace(m, this.pool.masker))),
-          );
-          if (this.live.length > LIVE_LIMIT) this.live.splice(0, this.live.length - LIVE_LIMIT);
-        }
-      },
+      onTrace: (messages) => this.show(messages),
       onState: (channelId, side, state, reason) => deps.emit('endpoint.status', { channelId, side, state, reason }),
       dataDir: deps.dataDir,
     });
+    this.ctx = new HostContext({
+      storage: deps.storage,
+      pool: this.pool,
+      manifests: deps.manifests,
+      dataDir: deps.dataDir,
+      emit: (name, data) => {
+        // Hundreds of workflows can run at once; only the one on the screen reports every step.
+        const progress = name === 'run.progress' ? (data as Events['run.progress']) : null;
+        if (progress && this.workflows.has(progress.runId) && progress.runId !== this.watched) return;
+        deps.emit(name, data);
+      },
+    });
+    const { ctx } = this;
+    const flows = (memoryMb: number) => ({ filesRoot: ctx.filesRoot, memoryMb });
+    this.workers = new SharedWorkers(() => ({
+      ...flows(ctx.limits.workflowMemoryMb),
+      workers: ctx.limits.workflowWorkers,
+    }));
+    this.scenarios = new ScenarioRuns(
+      ctx,
+      dedicated(() => flows(ctx.limits.scenarioMemoryMb)),
+      (runId) => this.services(runId),
+      () => this.startable(),
+    );
   }
 
   async start(): Promise<void> {
-    await this.deps.storage.abortStaleRuns();
+    const { storage, dataDir } = this.deps;
+    mkdirSync(dataDir, { recursive: true });
+    await this.ctx.loadSettings();
+    await storage.abortStaleRuns();
+    const cipher = await openStateCipher(dataDir, {
+      load: async () => {
+        const [stored] = await storage.secretsOf([STATE_KEY]);
+        return stored ? ((await this.deps.resolveSecrets([stored]))[STATE_KEY] ?? null) : null;
+      },
+      store: async (value) => {
+        const ciphertext = await this.deps.sealSecret(value);
+        if (ciphertext === null) return false;
+        await storage.saveSecret(STATE_KEY, 'state', ciphertext);
+        return true;
+      },
+    });
+    this.workflows = new WorkflowRuntime(this.ctx, this.workers, cipher);
+    this.schedules = new Schedules(this.ctx, this.workflows);
     await this.dropUnusedSecrets();
+    await this.workflows.recover();
+    await this.schedules.start();
+    this.tidying = setInterval(() => void this.tidy().catch(() => {}), TIDY_MS);
+    this.tidying.unref();
+    await this.tidy();
   }
   async stop(): Promise<void> {
-    this.session?.cancel();
-    await this.finished;
+    if (this.tidying) clearInterval(this.tidying);
+    await this.schedules.stop();
+    await this.scenarios.stop();
+    await this.workflows.stop();
+    await this.workers.stop();
     await this.pool.closeAll();
   }
 
-  private manifest(protocol: string): AdapterManifest {
-    const m = this.deps.manifests.find((x) => x.protocol === protocol);
-    if (!m) throw new AppError('unknownProtocol', `Unknown protocol: ${protocol}`);
-    return m;
+  /** Keeps the database from growing without end. */
+  private async tidy() {
+    const { storage, limits } = this.ctx;
+    const live = await this.workflows.liveSnapshots();
+    for (const kind of RUN_KINDS) await storage.prune(kind, limits.keepRuns, live);
+    await storage.dropMetrics(Date.now() - limits.metricsDays * 86_400_000);
   }
-  private async definitions(): Promise<Definitions> {
-    const { storage } = this.deps;
-    const [systems, channels, schemas, interfaces, mappings] = await Promise.all([
-      storage.list('systems'),
-      storage.list('channels'),
-      storage.list('schemas'),
-      storage.list('interfaces'),
-      storage.list('mappings'),
-    ]);
-    return { systems, channels, schemas, interfaces, mappings } as Definitions;
+
+  /** Messages that belong to no run, such as those of a simulator that was started by hand. */
+  private show(messages: TraceMessage[]) {
+    this.live.push(
+      ...messages
+        .filter((m) => !m.runId && !m.channelId.endsWith(PROBE))
+        .map((m) => shortened(maskedTrace(m, this.pool.masker))),
+    );
+    if (this.live.length > LIVE_LIMIT) this.live.splice(0, this.live.length - LIVE_LIMIT);
   }
-  private async environment(id: string | null): Promise<Environment | null> {
-    if (id === null) return null;
-    const found = ((await this.deps.storage.list('environments')) as Environment[]).find((e) => e.id === id);
-    if (!found) throw new AppError('notFound', 'The environment does not exist');
-    return found;
+
+  /** What a test step can ask of the other engines. */
+  private services(runId: string): Services {
+    return {
+      ...NO_SERVICES,
+      workflow: async (r, signal) => {
+        const { runId: child, done } = await this.workflows.start({
+          workflowId: r.workflowId,
+          input: r.input,
+          origin: `run ${runId}`,
+          correlationId: r.correlationId,
+          requestKey: r.requestKey,
+          depth: 1,
+        });
+        return r.wait ? untilAborted(done, signal) : { runId: child, status: 'queued', output: null, error: '' };
+      },
+    };
+  }
+  private async startable(): Promise<Startable> {
+    const ids = async (kind: EntityKind) => new Set((await this.deps.storage.list(kind)).map((x) => x.id));
+    const [workflow, pipeline, line, load] = await Promise.all(
+      (['workflows', 'pipelines', 'lines', 'loadTests'] as const).map(ids),
+    );
+    return { workflow: workflow!, pipeline: pipeline!, line: line!, load: load! };
   }
 
   private async secrets(ids: string[]): Promise<Record<string, string>> {
@@ -126,13 +201,8 @@ export class ControlPlane {
     const ids = await this.deps.storage.secretIds();
     if (ids.length === 0) return;
     const text = JSON.stringify([await this.deps.storage.list('channels'), await this.deps.storage.settings()]);
-    for (const id of ids) if (!text.includes(id)) await this.deps.storage.removeSecret(id);
-  }
-
-  async settings(): Promise<Settings> {
-    const stored = (await this.deps.storage.settings()).app;
-    const parsed = Settings.safeParse(stored ?? {});
-    return parsed.success ? parsed.data : Settings.parse({});
+    for (const id of ids)
+      if (id !== STATE_KEY && !text.includes(id)) await this.deps.storage.removeSecret(id);
   }
 
   // ---- requests ----------------------------------------------------------------------------
@@ -142,20 +212,36 @@ export class ControlPlane {
     'entity.list': async ({ kind }: { kind: EntityKind }) =>
       this.deps.storage.list(kind) as Promise<EntityOf<EntityKind>[]>,
     'entity.save': async ({ kind, value }: { kind: EntityKind; value: EntityOf<EntityKind> }) => {
-      if (kind === 'channels') this.manifest((value as Channel).protocol);
-      return this.deps.storage.save(kind, value) as Promise<EntityOf<EntityKind>>;
+      if (kind === 'channels') this.ctx.manifest((value as Channel).protocol);
+      const saved = (await this.deps.storage.save(kind, value)) as EntityOf<EntityKind>;
+      await this.changed(kind);
+      return saved;
     },
     'entity.remove': async ({ kind, id }: { kind: EntityKind; id: string }) => {
       await this.deps.storage.remove(kind, id);
+      await this.changed(kind);
       return null;
     },
-    'scenario.validate': async ({ scenario, environmentId }: { scenario: Scenario; environmentId: string | null }) =>
-      validateScenario(scenario, await this.definitions(), await this.environment(environmentId), this.deps.manifests),
+    'flow.validate': async (q: {
+      type: 'scenario' | 'workflow' | 'pipeline';
+      value: Scenario | Workflow | Pipeline;
+      environmentId: string | null;
+    }) => {
+      const [defs, environment, known] = await Promise.all([
+        this.ctx.definitions(),
+        this.ctx.environment(q.environmentId),
+        this.startable(),
+      ]);
+      const { manifests } = this.deps;
+      return q.type === 'pipeline'
+        ? validatePipeline(q.value as Pipeline, defs, environment, manifests, known)
+        : validateFlow(q.value as Workflow, defs, environment, manifests, q.type, known);
+    },
     'mapping.preview': async ({ mapping, input }: { mapping: EntityOf<'mappings'>; input: string }) => {
       try {
         const output = applyMapping(mapping, JSON.parse(input));
         const target = mapping.targetSchemaId
-          ? (await this.definitions()).schemas.find((s) => s.id === mapping.targetSchemaId)
+          ? (await this.ctx.definitions()).schemas.find((s) => s.id === mapping.targetSchemaId)
           : undefined;
         return { output: JSON.stringify(output, null, 2), problems: target ? validateMessage(target, output) : [] };
       } catch (e) {
@@ -190,39 +276,46 @@ export class ControlPlane {
       environmentId: string | null;
     }) => {
       const t0 = performance.now();
-      const variables = (await this.environment(environmentId))?.variables ?? {};
-      const defs = await this.definitions();
+      const variables = (await this.ctx.environment(environmentId))?.variables ?? {};
+      const defs = await this.ctx.definitions();
       // A separate ID keeps the test away from an endpoint that is already in use.
       const probe = { ...channel, id: `${channel.id.slice(0, 50)}${PROBE}` };
-      const simulated = binding === 'virtual' && this.manifest(channel.protocol).simulator !== 'none';
+      const simulated = binding === 'virtual' && this.ctx.manifest(channel.protocol).simulator !== 'none';
       const running = this.pool.list().some((e) => e.channelId === channel.id && e.side === 'system');
-      const held: ('system' | 'peer')[] = [];
+      const held: Lease[] = [];
+      const open = async (side: 'system' | 'peer') =>
+        held.push(await this.pool.acquire({ channel: probe, binding, side, defs, variables, scope: 'test' }));
       try {
-        if (simulated && !running) {
-          await this.pool.acquire(probe, binding, 'system', defs, variables);
-          held.push('system');
-        }
-        await this.pool.acquire(probe, binding, 'peer', defs, variables);
-        held.push('peer');
+        if (simulated && !running) await open('system');
+        await open('peer');
         return { ok: true, message: '', durationMs: performance.now() - t0 };
       } catch (e) {
         return { ok: false, message: (e as Error).message, durationMs: performance.now() - t0 };
       } finally {
-        for (const side of held.reverse()) await this.pool.release(probe.id, side);
+        for (const lease of held.reverse()) await lease.release();
       }
     },
 
     'simulator.start': async ({ channelId, environmentId }: { channelId: string; environmentId: string | null }) => {
       if (this.manual.has(channelId)) return null;
-      const defs = await this.definitions();
+      const defs = await this.ctx.definitions();
       const channel = defs.channels.find((c) => c.id === channelId);
       if (!channel) throw new AppError('notFound', 'The channel does not exist');
-      if (this.manifest(channel.protocol).simulator === 'none')
+      if (this.ctx.manifest(channel.protocol).simulator === 'none')
         throw new AppError('noSimulator', 'This protocol has no simulator');
-      this.manual.add(channelId);
+      const variables = (await this.ctx.environment(environmentId))?.variables ?? {};
+      if (this.manual.has(channelId)) return null;
+      const lease = this.pool.acquire({
+        channel,
+        binding: 'virtual',
+        side: 'system',
+        defs,
+        variables,
+        scope: '',
+      });
+      this.manual.set(channelId, lease);
       try {
-        const variables = (await this.environment(environmentId))?.variables ?? {};
-        await this.pool.acquire(channel, 'virtual', 'system', defs, variables);
+        await lease;
       } catch (e) {
         this.manual.delete(channelId);
         throw e;
@@ -230,7 +323,9 @@ export class ControlPlane {
       return null;
     },
     'simulator.stop': async ({ channelId }: { channelId: string }) => {
-      if (this.manual.delete(channelId)) await this.pool.release(channelId, 'system');
+      const lease = this.manual.get(channelId);
+      this.manual.delete(channelId);
+      await (await lease)?.release();
       return null;
     },
     'simulator.list': async () =>
@@ -245,12 +340,31 @@ export class ControlPlane {
         })),
 
     'run.start': async ({ scenarioId, environmentId }: { scenarioId: string; environmentId: string }) =>
-      this.startRun(scenarioId, environmentId),
+      this.scenarios.start(scenarioId, environmentId),
     'run.cancel': async ({ runId }: { runId: string }) => {
-      if (this.session?.runId === runId) this.session.cancel();
+      if (!(await this.scenarios.cancel(runId))) await this.workflows.cancel(runId);
       return null;
     },
-    'run.list': async ({ limit, offset }: { limit: number; offset: number }) => this.deps.storage.runs(limit, offset),
+    'run.watch': async ({ runId }: { runId: string | null }) => {
+      this.watched = runId;
+      return null;
+    },
+    'workflow.start': async ({ workflowId, input }: { workflowId: string; input: Record<string, unknown> }) => {
+      const { runId } = await this.workflows.start({ workflowId, input, origin: 'user' });
+      return { runId };
+    },
+    'workflow.retry': async ({ runId, useLatest }: { runId: string; useLatest: boolean }) => {
+      await this.workflows.retry(runId, useLatest);
+      return null;
+    },
+    'schedule.preview': async ({ schedule }: { schedule: Schedule }) => {
+      try {
+        return { next: nextTimes(schedule, 5), error: '' };
+      } catch (e) {
+        return { next: [], error: (e as Error).message };
+      }
+    },
+    'run.list': async (q: Parameters<StorageClient['runs']>[0]) => this.deps.storage.runs(q),
     'run.get': async ({ runId }: { runId: string }) => (await this.deps.storage.run(runId)) as Responses['run.get'],
     'run.steps': async (q: Parameters<StorageClient['steps']>[0]) => this.deps.storage.steps(q),
     'run.remove': async ({ runId }: { runId: string }) => {
@@ -265,18 +379,16 @@ export class ControlPlane {
       await this.deps.storage.removeSecret(id);
       return null;
     },
-    'settings.get': async () => this.settings(),
+    'settings.get': async () => this.ctx.settings,
     'settings.set': async (changes: Partial<Settings>) => {
-      const next = Settings.parse({ ...(await this.settings()), ...changes });
-      await this.deps.storage.setSetting('app', next);
-      return next;
+      return this.ctx.saveSettings(changes);
     },
     'ai.models': async (_: null, signal: AbortSignal) => {
-      const { ai } = await this.settings();
+      const { ai } = this.ctx.settings;
       return createProvider(ai, await this.aiKey(ai.secretId)).models(signal);
     },
     'ai.analyzeRun': async ({ runId, language }: { runId: string; language: 'ko' | 'en' }, signal: AbortSignal) => {
-      const { ai } = await this.settings();
+      const { ai } = this.ctx.settings;
       const { run, snapshot } = await this.deps.storage.run(runId);
       const failed = await this.deps.storage.steps({ runId, status: 'failed', limit: 20, offset: 0 });
       const problems = await this.deps.storage.traces({ runId, onlyProblems: true, limit: 20, offset: 0 });
@@ -294,8 +406,8 @@ export class ControlPlane {
       { prompt, language }: { prompt: string; language: 'ko' | 'en' },
       signal: AbortSignal,
     ) => {
-      const { ai } = await this.settings();
-      const defs = await this.definitions();
+      const { ai } = this.ctx.settings;
+      const defs = await this.ctx.definitions();
       const scenario = await draftScenario(
         ai,
         await this.aiKey(ai.secretId),
@@ -305,10 +417,11 @@ export class ControlPlane {
         language,
         signal,
       );
-      return { scenario, issues: validateScenario(scenario, defs, null, this.deps.manifests) };
+      return { scenario, issues: validateFlow(scenario, defs, null, this.deps.manifests) };
     },
     'sample.install': async () => {
       for (const [kind, items] of SAMPLE) for (const item of items) await this.deps.storage.save(kind, item as never);
+      await this.changed('workflows');
       return { scenarioIds: SAMPLE.find(([k]) => k === 'scenarios')![1].map((s) => s.id) };
     },
   };
@@ -323,60 +436,8 @@ export class ControlPlane {
     await writeReport(this.deps.storage, run, snapshot as RunSnapshot, format, language, path);
   }
 
-  private async startRun(scenarioId: string, environmentId: string): Promise<{ runId: string }> {
-    if (this.session) throw new AppError('busy', 'Another run is in progress');
-    const defs = await this.definitions();
-    const scenario = ((await this.deps.storage.list('scenarios')) as Scenario[]).find((s) => s.id === scenarioId);
-    if (!scenario) throw new AppError('notFound', 'The scenario does not exist');
-    const environment = (await this.environment(environmentId))!;
-    const issues = validateScenario(scenario, defs, environment, this.deps.manifests).filter(
-      (i) => i.severity === 'error',
-    );
-    if (issues.length > 0)
-      throw new AppError('invalidScenario', 'The scenario has problems that must be fixed first', issues);
-    // Checked again: another request may have started a run while the definitions were loading.
-    if (this.session) throw new AppError('busy', 'Another run is in progress');
-
-    const runId = randomUUID();
-    const session = new RunSession({
-      runId,
-      scenario,
-      environment,
-      defs,
-      manifest: (p) => this.manifest(p),
-      pool: this.pool,
-      storage: this.deps.storage,
-      progress: (e) => this.deps.emit('run.progress', e),
-    });
-    this.session = session;
-    try {
-      const snapshot: RunSnapshot = { scenario, environment, defs };
-      await this.deps.storage.createRun(
-        {
-          id: runId,
-          scenarioId,
-          scenarioName: scenario.name,
-          environmentId,
-          environmentName: environment.name,
-          mode: environment.mode,
-          status: 'running',
-          startedAt: Date.now(),
-          finishedAt: null,
-          summary: null,
-        },
-        snapshot,
-      );
-    } catch (e) {
-      this.session = null;
-      throw e;
-    }
-    this.finished = session
-      .run()
-      .catch((e) => ({ status: 'failed' as const, error: (e as Error).message }))
-      .then((r) => {
-        this.session = null;
-        this.deps.emit('run.finished', { runId, status: r.status, error: r.error });
-      });
-    return { runId };
+  private async changed(kind: EntityKind) {
+    this.ctx.version++;
+    if (kind === 'workflows') await this.schedules.sync();
   }
 }

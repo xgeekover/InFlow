@@ -32,6 +32,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.24.0",
     "@platformatic/kafka": "^2.23.0",
+    "croner": "^11.2.0",
     "drizzle-orm": "^0.45.4",
     "iconv-lite": "^0.7.3",
     "mqtt": "^5.18.1",
@@ -39,6 +40,7 @@
     "node-opcua": "^2.197.1",
     "oracledb": "^26.1.0",
     "pg": "^8.23.1",
+    "read-excel-file": "^9.3.32",
     "tedious": "^20.6.0",
     "undici": "^8.14.1",
     "write-excel-file": "^4.1.21",

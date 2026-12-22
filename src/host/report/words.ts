@@ -64,6 +64,7 @@ const ko = {
     failed: '실패',
     cancelled: '중지됨',
     aborted: '중단됨',
+    queued: '대기 중',
     skipped: '건너뜀',
   } as Record<RunStatus | StepStatus, string>,
 };
@@ -131,6 +132,7 @@ const en: typeof ko = {
     failed: 'Failed',
     cancelled: 'Stopped',
     aborted: 'Aborted',
+    queued: 'Waiting',
     skipped: 'Skipped',
   },
 };

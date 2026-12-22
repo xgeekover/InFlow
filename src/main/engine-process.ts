@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { type UtilityProcess, utilityProcess } from 'electron';
 import { EVENT_NAMES, type EventName, type Events } from '../shared/ipc.ts';
 import { Rpc } from '../shared/rpc.ts';
+import type { SecretVault } from './secret-vault.ts';
 
 const MAX_RESTARTS = 3;
 const RESTART_WINDOW = 60_000;
@@ -12,7 +13,7 @@ type Listener = <K extends EventName>(name: K, data: Events[K]) => void;
 /** Starts the engine, passes requests on, and brings it back if it dies. */
 export class EngineProcess {
   private readonly dataDir: string;
-  private readonly resolveSecrets: (items: { id: string; ciphertext: string | null }[]) => Record<string, string>;
+  private readonly vault: Pick<SecretVault, 'resolve' | 'protect'>;
   private readonly listeners = new Set<Listener>();
   private child: UtilityProcess | null = null;
   private rpc: Rpc | null = null;
@@ -22,9 +23,9 @@ export class EngineProcess {
   /** The last lines the engine printed, for the self-check report. */
   readonly log: string[] = [];
 
-  constructor(dataDir: string, resolveSecrets: EngineProcess['resolveSecrets']) {
+  constructor(dataDir: string, vault: Pick<SecretVault, 'resolve' | 'protect'>) {
     this.dataDir = dataDir;
-    this.resolveSecrets = resolveSecrets;
+    this.vault = vault;
     this.ready.catch(() => {});
   }
   onEvent(listener: Listener): () => void {
@@ -41,7 +42,8 @@ export class EngineProcess {
       stdio: 'pipe',
     });
     const rpc = new Rpc(child, {
-      'secrets.resolve': (items: { id: string; ciphertext: string | null }[]) => this.resolveSecrets(items),
+      'secrets.resolve': (items: { id: string; ciphertext: string | null }[]) => this.vault.resolve(items),
+      'secrets.seal': (value: string) => this.vault.protect(value),
     });
     this.child = child;
     this.rpc = rpc;
