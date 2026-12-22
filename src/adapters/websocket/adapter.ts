@@ -9,6 +9,7 @@ import type {
 } from '../../core/port.ts';
 import { Exchange } from '../exchange.ts';
 import { tlsOptions } from '../fields.ts';
+import { OneAtATime } from '../inbox.ts';
 import { websocketManifest } from './manifest.ts';
 
 const SENT: OperationResult = { status: 'sent', headers: {} };
@@ -51,10 +52,13 @@ class WebSocketClient implements Endpoint {
       ...(config.token ? { headers: { authorization: `Bearer ${config.token}` } } : {}),
       ...tlsOptions(config),
     });
+    const receive = (body: Buffer) =>
+      this.ctx.receive({ operation: 'message', address: String(config.url), headers: {}, payload: body });
+    const inbox = this.ctx.oneAtATime ? new OneAtATime(socket, receive) : null;
     socket.on('message', (data) => {
       const body = bytesOf(data);
-      if (!this.exchange.offer(body))
-        void this.ctx.receive({ operation: 'message', address: String(config.url), headers: {}, payload: body });
+      if (inbox) inbox.push(body);
+      else if (!this.exchange.offer(body)) void receive(body);
     });
     await new Promise<void>((resolve, reject) => {
       socket.once('open', resolve);
@@ -109,17 +113,13 @@ class WebSocketSimulator implements Endpoint {
     server.on('connection', (socket) => {
       const id = this.nextId++;
       this.sockets.set(id, socket);
-      socket.on(
-        'message',
-        (data) =>
-          void this.ctx.receive({
-            operation: 'message',
-            address: path,
-            headers: {},
-            payload: bytesOf(data),
-            replyTo: id,
-          }),
-      );
+      const receive = (body: Buffer) =>
+        this.ctx.receive({ operation: 'message', address: path, headers: {}, payload: body, replyTo: id });
+      const inbox = this.ctx.oneAtATime ? new OneAtATime(socket, receive) : null;
+      socket.on('message', (data) => {
+        if (inbox) inbox.push(bytesOf(data));
+        else void receive(bytesOf(data));
+      });
       socket.on('error', () => {});
       socket.on('close', () => this.sockets.delete(id));
     });

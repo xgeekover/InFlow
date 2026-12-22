@@ -6,12 +6,12 @@ import type { AdapterManifest, Config } from '../core/port.ts';
 import { encodeWithSchema, validateMessage } from '../core/schema.ts';
 import { untilAborted } from '../engine/abort.ts';
 import { NO_SERVICES, type Services } from '../engine/services.ts';
-import type { EventName, Events, RequestName, Responses, RunSnapshot } from '../shared/ipc.ts';
-import type { Settings } from '../shared/ipc.ts';
+import type { EventName, Events, ProcessView, RequestName, Responses, RunSnapshot, Settings } from '../shared/ipc.ts';
 import {
   type Channel,
   type EntityKind,
   type EntityOf,
+  type FaultSpec,
   type Pipeline,
   RUN_KINDS,
   type Scenario,
@@ -23,8 +23,13 @@ import { AppError } from '../shared/rpc.ts';
 import { analyzeRun, draftScenario } from './ai/assistant.ts';
 import { createProvider } from './ai/provider.ts';
 import { HostContext } from './context.ts';
+import type { DataEvents } from './data-plane.ts';
 import { EndpointPool, type Lease } from './endpoint-pool.ts';
 import { dedicated, SharedWorkers } from './executor.ts';
+import type { DataLink } from './jobs.ts';
+import { Lines } from './lines.ts';
+import { Loads } from './loads.ts';
+import { Monitor } from './monitor.ts';
 import { writeReport } from './report/writer.ts';
 import { maskedTrace } from './run-session.ts';
 import { SAMPLE } from './sample.ts';
@@ -32,6 +37,7 @@ import { ScenarioRuns } from './scenarios.ts';
 import { nextTimes, Schedules } from './schedules.ts';
 import { openStateCipher, STATE_KEY } from './state-key.ts';
 import type { StorageClient } from './storage-client.ts';
+import { Streams } from './streams.ts';
 import { WorkerEndpoint } from './worker-endpoint.ts';
 import { WorkflowRuntime } from './workflows.ts';
 
@@ -39,6 +45,11 @@ const LIVE_LIMIT = 500;
 const PROBE = '#test';
 const LIVE_PAYLOAD = 4000;
 const TIDY_MS = 10 * 60_000;
+
+const split = (id: string): [string, string] => {
+  const cut = id.indexOf(':');
+  return [id.slice(0, cut), id.slice(cut + 1)];
+};
 
 /** The live list is only looked at, so large bodies are cut before they are kept. */
 function shortened(m: TraceMessage): TraceMessage {
@@ -56,6 +67,8 @@ export interface ControlPlaneDeps {
   /** Null when this PC has no key store. */
   sealSecret(value: string): Promise<string | null>;
   emit<K extends EventName>(name: K, data: Events[K]): void;
+  /** Connects to the process that runs streams, lines and load tests. */
+  data(events: DataEvents): DataLink;
   dataDir: string;
 }
 
@@ -72,6 +85,10 @@ export class ControlPlane {
   private readonly workers: SharedWorkers;
   private workflows!: WorkflowRuntime;
   private schedules!: Schedules;
+  private readonly streams: Streams;
+  private readonly lines: Lines;
+  private readonly loads: Loads;
+  private readonly monitor: Monitor;
   private watched: string | null = null;
   private tidying: NodeJS.Timeout | null = null;
 
@@ -107,9 +124,61 @@ export class ControlPlane {
     this.scenarios = new ScenarioRuns(
       ctx,
       dedicated(() => flows(ctx.limits.scenarioMemoryMb)),
-      (runId) => this.services(runId),
+      (runId, environmentId) => this.services(runId, environmentId),
+      async (runId) => {
+        // A test that ends early must not leave its streams and lines running.
+        await this.lines.release(runId);
+        await this.streams.release(runId);
+      },
       () => this.startable(),
     );
+    const data = deps.data(this.router);
+    this.streams = new Streams(ctx, data, async (requests, signal) => {
+      await this.workflows.startMany(requests, signal);
+    });
+    this.lines = new Lines(ctx, data);
+    this.loads = new Loads(
+      ctx,
+      data,
+      async (workflowId, input, origin) => (await this.workflows.start({ workflowId, input, origin })).done,
+    );
+    this.monitor = new Monitor(ctx, {
+      scenarios: () => this.scenarios.counts,
+      workflows: () => this.workflows?.load ?? { active: 0, waiting: 0, started: 0, passed: 0, failed: 0 },
+      streams: () => this.streams.list(),
+      lines: () => this.lines.list(),
+      loads: () => this.loads.list(),
+      endpoints: () => this.pool.list().length,
+      tick: () => {
+        this.streams.tick();
+        this.loads.tick();
+      },
+    });
+  }
+
+  /** Reports from the data process go to the engine that the job belongs to. */
+  private readonly router: DataEvents = {
+    report: (id, name, data) => {
+      const [type, own] = split(id);
+      if (type === 'pipeline') this.streams.report(own, name, data);
+      else if (type === 'line') this.lines.report(own, name, data);
+      else this.loads.report(own, name, data);
+    },
+    state: (id, state, reason, restarts) => {
+      const [type, own] = split(id);
+      if (type === 'pipeline') this.streams.state(own, state, reason, restarts);
+      else if (type === 'line') this.lines.state(own, state, reason);
+      else this.loads.state(own, state, reason);
+    },
+    ask: (id, method, params, signal) => {
+      const [type, own] = split(id);
+      if (type === 'pipeline') return this.streams.ask(own, method, params, signal);
+      if (type === 'line') return this.lines.ask(own, method, params, signal);
+      return this.loads.ask(own, method, params);
+    },
+  };
+  setProcesses(processes: ProcessView[]) {
+    this.monitor.setProcesses(processes);
   }
 
   async start(): Promise<void> {
@@ -134,6 +203,8 @@ export class ControlPlane {
     await this.dropUnusedSecrets();
     await this.workflows.recover();
     await this.schedules.start();
+    this.monitor.start();
+    await this.streams.autoStart();
     this.tidying = setInterval(() => void this.tidy().catch(() => {}), TIDY_MS);
     this.tidying.unref();
     await this.tidy();
@@ -141,7 +212,12 @@ export class ControlPlane {
   async stop(): Promise<void> {
     if (this.tidying) clearInterval(this.tidying);
     await this.schedules.stop();
+    this.monitor.stop();
+    await this.loads.stopAll();
     await this.scenarios.stop();
+    await this.lines.stopAll();
+    // Before the workflows, which streams may still be starting.
+    await this.streams.stopAll();
     await this.workflows.stop();
     await this.workers.stop();
     await this.pool.closeAll();
@@ -166,9 +242,12 @@ export class ControlPlane {
   }
 
   /** What a test step can ask of the other engines. */
-  private services(runId: string): Services {
+  private services(runId: string, environmentId: string): Services {
     return {
       ...NO_SERVICES,
+      pipeline: (r) => this.streams.serve(r, runId, environmentId),
+      line: (r, signal) => this.lines.serve(r, runId, environmentId, signal),
+      load: (r, signal) => this.loads.serve(r.loadTestId, runId, environmentId, signal),
       workflow: async (r, signal) => {
         const { runId: child, done } = await this.workflows.start({
           workflowId: r.workflowId,
@@ -201,8 +280,7 @@ export class ControlPlane {
     const ids = await this.deps.storage.secretIds();
     if (ids.length === 0) return;
     const text = JSON.stringify([await this.deps.storage.list('channels'), await this.deps.storage.settings()]);
-    for (const id of ids)
-      if (id !== STATE_KEY && !text.includes(id)) await this.deps.storage.removeSecret(id);
+    for (const id of ids) if (id !== STATE_KEY && !text.includes(id)) await this.deps.storage.removeSecret(id);
   }
 
   // ---- requests ----------------------------------------------------------------------------
@@ -364,6 +442,39 @@ export class ControlPlane {
         return { next: [], error: (e as Error).message };
       }
     },
+    'pipeline.start': async ({ pipelineId, sinceTs }: { pipelineId: string; sinceTs: number | null }) =>
+      this.streams.start(pipelineId, { origin: 'user', sinceTs }),
+    'pipeline.stop': async ({ pipelineId, mode }: { pipelineId: string; mode: 'stop' | 'drain' }) =>
+      this.streams.stop(pipelineId, mode),
+    'pipeline.fault': async (q: { pipelineId: string; nodeId: string; spec: FaultSpec | null }) => {
+      await this.streams.fault(q.pipelineId, q.nodeId, q.spec);
+      return null;
+    },
+    'dlq.list': async (q: { pipelineId: string; text: string; limit: number; offset: number }) =>
+      this.streams.dead(q.pipelineId, q.limit, q.offset, q.text),
+    'dlq.retry': async ({ pipelineId, ids }: { pipelineId: string; ids: number[] | null }) => ({
+      count: this.streams.retryDead(pipelineId, ids),
+    }),
+    'dlq.remove': async ({ pipelineId, ids }: { pipelineId: string; ids: number[] | null }) => ({
+      count: this.streams.removeDead(pipelineId, ids),
+    }),
+    'line.start': async ({ lineId, environmentId }: { lineId: string; environmentId: string | null }) =>
+      this.lines.start(lineId, environmentId, 'user'),
+    'line.stop': async ({ lineId }: { lineId: string }) => {
+      await this.lines.stop(lineId);
+      return null;
+    },
+    'load.start': async ({ loadTestId, environmentId }: { loadTestId: string; environmentId: string | null }) => {
+      const { runId } = await this.loads.start(loadTestId, environmentId, 'user');
+      return { runId };
+    },
+    'load.stop': async ({ loadTestId }: { loadTestId: string }) => {
+      await this.loads.stop(loadTestId);
+      return null;
+    },
+    'monitor.now': async () => this.monitor.now(),
+    'monitor.history': async ({ subject, since }: { subject: string; since: number }) =>
+      this.monitor.history(subject, since),
     'run.list': async (q: Parameters<StorageClient['runs']>[0]) => this.deps.storage.runs(q),
     'run.get': async ({ runId }: { runId: string }) => (await this.deps.storage.run(runId)) as Responses['run.get'],
     'run.steps': async (q: Parameters<StorageClient['steps']>[0]) => this.deps.storage.steps(q),

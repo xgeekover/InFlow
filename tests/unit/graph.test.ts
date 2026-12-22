@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateGraph, validateFlow } from '../../src/core/graph.ts';
+import { validateFlow, validateGraph } from '../../src/core/graph.ts';
 import { Channel, Environment, type FlowGraph, System } from '../../src/shared/model.ts';
 import { drumNetwork, pigeonPost } from '../helpers/fake-protocol.ts';
 import { chain, graph, scenario } from '../helpers/graph.ts';

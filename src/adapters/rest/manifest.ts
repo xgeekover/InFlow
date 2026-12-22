@@ -7,6 +7,13 @@ export const restManifest: AdapterManifest = {
   simulator: 'server',
   sharedMedium: false,
   headers: true,
+  source: {
+    kind: 'push',
+    partitions: false,
+    listens: true,
+    connects: false,
+    waits: true,
+  },
   payload: 'bytes',
   reply: 'return',
   systemOperation: 'reply',

@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import pg from 'pg';
 import type { Config, ProtocolAdapter } from '../../core/port.ts';
 import { tlsOptions } from '../fields.ts';
 import { postgresManifest } from './manifest.ts';
-import { DbEndpoint, type Driver, numberOf, positional } from './shared.ts';
+import { type Binds, DbEndpoint, type Driver, numberOf, positional } from './shared.ts';
+
+const statementName = (sql: string) => `fc${createHash('sha1').update(sql).digest('hex')}`;
 
 class PostgresDriver implements Driver {
   private readonly pool: pg.Pool;
@@ -26,6 +29,35 @@ class PostgresDriver implements Driver {
   }
   async close() {
     await this.pool.end();
+  }
+  async batch(sql: string, list: Binds[], signal: AbortSignal) {
+    const client = await this.pool.connect();
+    let broken = false;
+    const cancel = () => {
+      broken = true;
+      client.release(true);
+    };
+    if (signal.aborted) cancel();
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      signal.throwIfAborted();
+      await client.query('BEGIN');
+      try {
+        // Queued without waiting for each answer; the named statement is parsed only once.
+        await Promise.all(
+          list.map((b) => client.query({ name: statementName(sql), text: sql, values: positional(b) })),
+        );
+        await client.query('COMMIT');
+      } catch (e) {
+        if (!broken) await client.query('ROLLBACK').catch(() => cancel());
+        throw e;
+      }
+    } catch (e) {
+      throw signal.aborted ? signal.reason : e;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      if (!broken) client.release();
+    }
   }
   async run(
     sql: string,

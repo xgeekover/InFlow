@@ -261,9 +261,7 @@ export class Storage {
     return this.db.prepare('SELECT key, value FROM run_state WHERE run_id = ?').all(runId) as never;
   }
   dropState(runId: string, keepOutcome = false): void {
-    this.db
-      .prepare(`DELETE FROM run_state WHERE run_id = ?${keepOutcome ? " AND key <> '@outcome'" : ''}`)
-      .run(runId);
+    this.db.prepare(`DELETE FROM run_state WHERE run_id = ?${keepOutcome ? " AND key <> '@outcome'" : ''}`).run(runId);
   }
 
   // ---- measurements ------------------------------------------------------------------------

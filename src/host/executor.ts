@@ -38,10 +38,8 @@ class ExecWorker {
       return found;
     };
     this.rpc = new Rpc(this.worker, {
-      execute: (
-        p: { runId: string; channelId: string; side: Side; request: ExecuteRequest },
-        signal: AbortSignal,
-      ) => link(p.runId).execute(p.channelId, p.side, p.request, signal),
+      execute: (p: { runId: string; channelId: string; side: Side; request: ExecuteRequest }, signal: AbortSignal) =>
+        link(p.runId).execute(p.channelId, p.side, p.request, signal),
       fault: (p: { runId: string; channelId: string; side: Side; spec: FaultSpec | null }) =>
         link(p.runId).fault(p.channelId, p.side, p.spec),
       record: async (items: { runId: string; key: string; record: StepRecord | null }[]) => {

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import mqtt, { type MqttClient } from 'mqtt';
+import mqtt, { type IPublishPacket, type MqttClient } from 'mqtt';
 import type {
+  BatchResult,
   Config,
   Endpoint,
   EndpointContext,
@@ -43,13 +44,23 @@ class MqttEndpoint implements Endpoint {
         client.once('close', () => reject(new Error('The broker closed the connection')));
       });
       client.on('error', () => {});
-      client.on('message', (topic, body, packet) => {
+      const receive = (topic: string, body: Buffer, packet: IPublishPacket) => {
         const props = packet.properties?.userProperties ?? {};
         const headers = Object.fromEntries(
           Object.entries(props).map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : String(v)]),
         );
-        void this.ctx.receive({ operation: 'message', address: topic, headers, payload: body });
-      });
+        return this.ctx.receive({ operation: 'message', address: topic, headers, payload: body });
+      };
+      if (this.ctx.oneAtATime)
+        // The broker gets its acknowledgement, and sends more, only when the message was taken care of.
+        client.handleMessage = (packet, done) => {
+          const m = packet as IPublishPacket;
+          receive(m.topic, m.payload as Buffer, m).then(
+            () => done(),
+            (e: Error) => done(e),
+          );
+        };
+      else client.on('message', (topic, body, packet) => void receive(topic, body, packet));
       const topics = listOf(config.subscribe);
       if (topics.length > 0) {
         const granted = await client.subscribeAsync(topics, { qos: Number(config.qos ?? 1) as Qos });
@@ -69,6 +80,9 @@ class MqttEndpoint implements Endpoint {
     const client = this.client;
     this.client = null;
     await client?.endAsync(true);
+  }
+  executeBatch(ops: Operation[]): Promise<BatchResult> {
+    return Promise.all(ops.map((op) => this.execute(op).catch((e: Error) => e)));
   }
   async execute(op: Operation): Promise<OperationResult> {
     if (!op.address) throw new Error('Topic is empty');

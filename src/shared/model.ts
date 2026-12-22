@@ -367,6 +367,8 @@ export const NODE_DATA = {
     /** Only for sources that are asked rather than listened to, such as a database. */
     query: z.string().max(200_000).default(''),
     cursorField: z.string().max(200).default(''),
+    /** Value of the cursor before anything was read. */
+    cursorStart: z.string().max(200).default('0'),
     pollMs: z.number().int().min(50).max(3_600_000).default(1000),
     /** Sources that cannot be slowed down lose something when everything is full. */
     overflow: z.enum(['block', 'dropOldest', 'dropNewest']).default('block'),
@@ -490,7 +492,19 @@ export const Scenario = z.object({
 export type Scenario = z.infer<typeof Scenario>;
 
 /** Kinds of steps each designer offers. */
-const COMMON_KINDS = ['start', 'end', 'action', 'assert', 'map', 'set', 'delay', 'condition', 'fork', 'join', 'loop'] as const;
+const COMMON_KINDS = [
+  'start',
+  'end',
+  'action',
+  'assert',
+  'map',
+  'set',
+  'delay',
+  'condition',
+  'fork',
+  'join',
+  'loop',
+] as const;
 export const KINDS = {
   workflow: [...COMMON_KINDS, 'file', 'workflow'],
   scenario: [...COMMON_KINDS, 'file', 'workflow', 'expect', 'fault', 'verify', 'pipeline', 'line', 'load'],
@@ -555,10 +569,15 @@ export const Pipeline = z.object({
 });
 export type Pipeline = z.infer<typeof Pipeline>;
 
+export const Side = z.enum(['peer', 'system']);
+export type Side = z.infer<typeof Side>;
+
 export const STATION_KINDS = ['source', 'conveyor', 'machine', 'robot', 'inspection', 'buffer', 'sink'] as const;
 export const StationEvent = z.object({
   on: z.enum(['enter', 'start', 'done', 'exit', 'down', 'up', 'reject', 'status']),
   channelId: Id,
+  /** `system`: the station is this simulated system. `peer`: the station calls it, as a client. */
+  actor: Side.default('system'),
   operation: z.string().max(60).default(''),
   address: z.string().max(1000).default(''),
   payload: z.string().max(200_000).default(''),
@@ -582,6 +601,8 @@ export const Station = z.object({
   permit: z
     .object({
       channelId: Id,
+      /** Whose incoming messages count: those of the simulated system, or of a client. */
+      side: Side.default('system'),
       address: z.string().max(1000).default(''),
       /** Path in the message that holds the item ID. */
       itemKey: z.string().max(300).default('itemId'),
@@ -628,7 +649,11 @@ export const LoadTest = z.object({
   workflowId: Id.nullable().default(null),
   input: z.record(z.string(), z.string()).default({}),
   startRate: z.number().min(0).max(1_000_000).default(0),
-  stages: z.array(LoadStage).min(1).max(50).default([{ seconds: 30, rate: 100 }]),
+  stages: z
+    .array(LoadStage)
+    .min(1)
+    .max(50)
+    .default([{ seconds: 30, rate: 100 }]),
   workers: z.number().int().min(1).max(16).default(1),
   connections: z.number().int().min(1).max(1000).default(1),
   batchSize: z.number().int().min(1).max(5000).default(1),
@@ -711,7 +736,6 @@ export interface StepResult {
   data?: unknown;
 }
 
-export type Side = 'peer' | 'system';
 export interface TraceMessage {
   runId: string;
   correlationId: string;

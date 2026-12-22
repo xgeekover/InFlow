@@ -167,10 +167,13 @@ describe('workflow runtime', () => {
     const call = await counter();
     await flow(
       'loop',
-      graph(
-        { s: ['start'], l: ['loop', { count: 30 }], a: ['action', call], d: ['delay', { ms: 50 }], e: ['end'] },
-        ['s>l', 'l:body>a', 'a>d', 'd>l', 'l:done>e'],
-      ),
+      graph({ s: ['start'], l: ['loop', { count: 30 }], a: ['action', call], d: ['delay', { ms: 50 }], e: ['end'] }, [
+        's>l',
+        'l:body>a',
+        'a>d',
+        'd>l',
+        'l:done>e',
+      ]),
     );
     const { runId } = await w.invoke('workflow.start', { workflowId: 'loop' });
     while ((await steps(runId, 'a')).length < 5) await wait(20);
@@ -209,7 +212,10 @@ describe('workflow runtime', () => {
     w = await startControlPlane();
     const call = await counter();
     const g = (right: string) =>
-      chain({ one: ['action', { ...call, saveAs: 'one' }], check: ['assert', { assertions: [eq('one.status', right)] }] });
+      chain({
+        one: ['action', { ...call, saveAs: 'one' }],
+        check: ['assert', { assertions: [eq('one.status', right)] }],
+      });
     await flow('w', g('999'));
     const r = await w.workflow('w');
     expect(r.status).toBe('failed');

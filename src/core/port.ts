@@ -40,6 +40,10 @@ export interface SourceDef {
   connects: boolean;
   /** A sender waits when it is not read. Otherwise something is lost when everything is full. */
   waits: boolean;
+  /** The setting that says what to receive, which a source step can replace. */
+  addressKey?: string;
+  /** `poll`: the query takes the cursor by name instead of by position. */
+  named?: boolean;
 }
 
 export interface AdapterManifest {
@@ -136,12 +140,12 @@ export interface LogOptions {
   topics: string[];
   groupId: string;
   from: 'latest' | 'earliest';
-  /** Positions to begin at instead of the saved ones, by partition. */
-  positions: Record<string, string> | null;
-  /** Begin at the first event at or after this moment. */
+  /** Forget the saved position and begin at the first event at or after this moment. */
   sinceTs: number | null;
   /** Records the source may keep in memory before they are read. */
   buffer: number;
+  /** Always the same for this reader, so that after a crash it gets its share back at once. */
+  instanceId: string;
 }
 /** Events that the other side keeps. Reading is what moves them, so not reading slows it down. */
 export interface LogSource {

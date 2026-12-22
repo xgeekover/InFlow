@@ -1,4 +1,4 @@
-import type { Config, Endpoint, Operation, OperationResult } from '../../core/port.ts';
+import type { BatchResult, Config, Endpoint, Operation, OperationResult } from '../../core/port.ts';
 import { plain } from '../plain.ts';
 
 export interface QueryResult {
@@ -16,7 +16,10 @@ export interface Driver {
     binds: unknown[] | Record<string, unknown>,
     options: { maxRows: number; signal: AbortSignal },
   ): Promise<QueryResult>;
+  /** The same statement for many values, all of them or none. */
+  batch(sql: string, binds: Binds[], signal: AbortSignal): Promise<void>;
 }
+export type Binds = unknown[] | Record<string, unknown>;
 
 export class DbEndpoint implements Endpoint {
   private readonly driver: Driver;
@@ -31,13 +34,31 @@ export class DbEndpoint implements Endpoint {
     return this.driver.close();
   }
   async execute(op: Operation, signal: AbortSignal): Promise<OperationResult> {
-    if (!op.address.trim()) throw new Error('SQL is empty');
-    const binds = op.payload ?? [];
-    if (typeof binds !== 'object') throw new Error('Bind values must be a JSON array or object');
+    const binds = bindsOf(op);
     const maxRows = op.operation === 'query' ? Number(op.params.maxRows ?? 1000) : 0;
-    const result = await this.driver.run(op.address, binds as unknown[] | Record<string, unknown>, { maxRows, signal });
+    const result = await this.driver.run(op.address, binds, { maxRows, signal });
     return { status: 'ok', headers: {}, payload: plain(result) };
   }
+  /** One transaction per statement text. Events of a stream nearly always share a single one. */
+  async executeBatch(ops: Operation[], signal: AbortSignal): Promise<BatchResult> {
+    const groups = new Map<string, Binds[]>();
+    for (const op of ops) {
+      if (op.operation !== 'execute') throw new Error('Only `execute` can be sent in batches');
+      const binds = bindsOf(op);
+      const group = groups.get(op.address);
+      if (group) group.push(binds);
+      else groups.set(op.address, [binds]);
+    }
+    for (const [sql, binds] of groups) await this.driver.batch(sql, binds, signal);
+    return ops.map(() => ({ status: 'ok', headers: {} }));
+  }
+}
+
+function bindsOf(op: Operation): Binds {
+  if (!op.address.trim()) throw new Error('SQL is empty');
+  const binds = op.payload ?? [];
+  if (typeof binds !== 'object') throw new Error('Bind values must be a JSON array or object');
+  return binds as Binds;
 }
 
 export function positional(binds: unknown[] | Record<string, unknown>): unknown[] {
@@ -101,6 +122,15 @@ export class Pool<C> {
     for (const c of this.idle.splice(0)) this.destroy(c);
     for (const q of this.queue.splice(0)) q.reject(new Error('Connection is closed'));
   }
+}
+
+/** Drivers that lose their connection do not always answer the call that was waiting. */
+export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const aborted = () => reject(signal.reason);
+    signal.addEventListener('abort', aborted, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', aborted));
+  });
 }
 
 export const numberOf = (config: Config, key: string, fallback: number) => Number(config[key] ?? fallback);

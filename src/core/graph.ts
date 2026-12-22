@@ -388,8 +388,12 @@ export function validatePipeline(
 ): GraphIssue[] {
   const { graph } = pipeline;
   const issues: GraphIssue[] = [];
-  const add = (nodeId: string | null, code: GraphIssue['code'], detail?: string, severity: 'error' | 'warning' = 'error') =>
-    issues.push({ nodeId, severity, code, ...(detail ? { detail } : {}) });
+  const add = (
+    nodeId: string | null,
+    code: GraphIssue['code'],
+    detail?: string,
+    severity: 'error' | 'warning' = 'error',
+  ) => issues.push({ nodeId, severity, code, ...(detail ? { detail } : {}) });
   const allowed: readonly string[] = KINDS.pipeline;
   for (const n of graph.nodes) if (!allowed.includes(n.kind)) add(n.id, 'wrongKind', n.kind);
   const index = new GraphIndex(graph);

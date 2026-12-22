@@ -1,7 +1,7 @@
 import oracledb from 'oracledb';
 import type { Config, ProtocolAdapter } from '../../core/port.ts';
 import { oracleManifest } from './manifest.ts';
-import { DbEndpoint, type Driver, numberOf } from './shared.ts';
+import { type Binds, DbEndpoint, type Driver, numberOf } from './shared.ts';
 
 // Thin mode only: no Oracle Client and no native module, at the price of requiring 12.1 or later.
 oracledb.fetchAsString = [oracledb.CLOB];
@@ -33,6 +33,21 @@ class OracleDriver implements Driver {
     const pool = this.pool;
     this.pool = null;
     await pool?.close(0);
+  }
+  async batch(sql: string, list: Binds[], signal: AbortSignal) {
+    const connection = await this.pool!.getConnection();
+    const cancel = () => void connection.break().catch(() => {});
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      signal.throwIfAborted();
+      await connection.executeMany(sql, list as oracledb.BindParameters[], { autoCommit: true });
+    } catch (e) {
+      await connection.rollback().catch(() => {});
+      throw signal.aborted ? signal.reason : e;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      await connection.close().catch(() => {});
+    }
   }
   async run(
     sql: string,

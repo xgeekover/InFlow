@@ -15,6 +15,13 @@ export const tcpManifest: AdapterManifest = {
   simulator: 'server',
   sharedMedium: false,
   headers: false,
+  source: {
+    kind: 'push',
+    partitions: false,
+    listens: true,
+    connects: true,
+    waits: true,
+  },
   payload: 'bytes',
   reply: 'send',
   systemOperation: 'send',

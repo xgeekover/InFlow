@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { validateFlow } from '../core/graph.ts';
+import { untilAborted } from '../engine/abort.ts';
 import type { FlowBundle, GraphJob } from '../engine/graph-job.ts';
 import { derivedId } from '../engine/runner.ts';
-import { untilAborted } from '../engine/abort.ts';
 import { NO_SERVICES, type Services, type StepRecord, type WorkflowOutcome } from '../engine/services.ts';
 import { EMPTY_ENVIRONMENT } from '../shared/defaults.ts';
 import type { RunSnapshot } from '../shared/ipc.ts';
@@ -145,7 +145,8 @@ export class WorkflowRuntime {
     if (this.stopping) throw new AppError('stopping', 'The app is closing');
     const byWorkflow = new Map<string, number>();
     for (const r of requests) {
-      if ((r.depth ?? 0) > MAX_DEPTH) throw new AppError('tooDeep', `Workflows call each other more than ${MAX_DEPTH} deep`);
+      if ((r.depth ?? 0) > MAX_DEPTH)
+        throw new AppError('tooDeep', `Workflows call each other more than ${MAX_DEPTH} deep`);
       byWorkflow.set(r.workflowId, (byWorkflow.get(r.workflowId) ?? 0) + 1);
     }
     for (const [id, n] of byWorkflow) await this.reserve(id, n, signal);
@@ -229,7 +230,12 @@ export class WorkflowRuntime {
     }
   }
 
-  private entry(runId: string, version: Version, start: SavedStart, memory: Entry['memory'] = { records: [], begun: [] }) {
+  private entry(
+    runId: string,
+    version: Version,
+    start: SavedStart,
+    memory: Entry['memory'] = { records: [], begun: [] },
+  ) {
     let settle!: Entry['settle'];
     const done = new Promise<WorkflowOutcome>((resolve) => {
       settle = resolve;
@@ -379,7 +385,9 @@ export class WorkflowRuntime {
       { runId, key, value: this.cipher.seal(`${runId}/${key}`, record === null ? { begun: true } : { record }) },
     ]);
   }
-  private async recall(runId: string): Promise<{ start: SavedStart | null; memory: Entry['memory']; outcome: WorkflowOutcome | null }> {
+  private async recall(
+    runId: string,
+  ): Promise<{ start: SavedStart | null; memory: Entry['memory']; outcome: WorkflowOutcome | null }> {
     const memory: Entry['memory'] = { records: [], begun: [] };
     let start: SavedStart | null = null;
     let outcome: WorkflowOutcome | null = null;

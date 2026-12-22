@@ -1,6 +1,6 @@
 import { Cron } from 'croner';
-import { AppError } from '../shared/rpc.ts';
 import type { Schedule, Workflow } from '../shared/model.ts';
+import { AppError } from '../shared/rpc.ts';
 import type { HostContext } from './context.ts';
 import type { WorkflowRuntime } from './workflows.ts';
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createCodec } from '../../src/core/codec.ts';
 import { evaluateCondition, runAssertions } from '../../src/core/condition.ts';
 import { corruptPayload } from '../../src/core/fault.ts';
-import { validateGraph, validateFlow } from '../../src/core/graph.ts';
+import { validateFlow, validateGraph } from '../../src/core/graph.ts';
 import { matchesPattern } from '../../src/core/regex.ts';
 import { decodeWithSchema, validateMessage } from '../../src/core/schema.ts';
 import { Masker } from '../../src/engine/masking.ts';

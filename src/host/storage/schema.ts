@@ -67,7 +67,11 @@ export const scenarios = sqliteTable('scenarios', {
 });
 /** Read and written as a whole, so everything but the name is one document. */
 const document = (name: string) =>
-  sqliteTable(name, { id: text('id').primaryKey(), name: text('name').notNull(), definition: json('definition').notNull() });
+  sqliteTable(name, {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    definition: json('definition').notNull(),
+  });
 export const workflows = document('workflows');
 export const pipelines = document('pipelines');
 export const lines = document('lines');

@@ -24,7 +24,8 @@ interface Waiting {
 export class ScenarioRuns {
   private readonly ctx: HostContext;
   private readonly executor: Executor;
-  private readonly services: (runId: string) => Services;
+  private readonly services: (runId: string, environmentId: string) => Services;
+  private readonly cleanUp: (runId: string) => Promise<void>;
   private readonly known: () => Promise<Startable>;
   private waiting: Waiting[] = [];
   private readonly active = new Map<string, Waiting>();
@@ -34,12 +35,14 @@ export class ScenarioRuns {
   constructor(
     ctx: HostContext,
     executor: Executor,
-    services: (runId: string) => Services,
+    services: (runId: string, environmentId: string) => Services,
+    cleanUp: (runId: string) => Promise<void>,
     known: () => Promise<Startable>,
   ) {
     this.ctx = ctx;
     this.executor = executor;
     this.services = services;
+    this.cleanUp = cleanUp;
     this.known = known;
   }
 
@@ -66,7 +69,7 @@ export class ScenarioRuns {
       bundle: bundleOf(runId, scenario, environment, defs, ctx.manifest),
       timeoutMs: scenario.timeoutMs,
       executor: this.executor,
-      services: this.services(runId),
+      services: this.services(runId, environmentId),
       pool: ctx.pool,
       storage: ctx.storage,
       progress: (e) => ctx.emit('run.progress', e),
@@ -115,6 +118,7 @@ export class ScenarioRuns {
       const { status, error } = await w.session
         .run()
         .catch((e) => ({ status: 'failed' as const, error: (e as Error).message }));
+      await this.cleanUp(w.runId).catch(() => {});
       this.active.delete(w.runId);
       this.ctx.emit('run.finished', { runId: w.runId, kind: 'scenario', status, error });
       this.pump();

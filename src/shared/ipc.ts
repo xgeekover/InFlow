@@ -8,6 +8,7 @@ import {
   type EntityKind,
   type EntityOf,
   type Environment,
+  FaultSpec,
   Id,
   type Line,
   type LoadTest,
@@ -20,6 +21,7 @@ import {
   type RunStatus,
   Scenario,
   Schedule,
+  type Station,
   type StepResult,
   type TraceMessage,
   Workflow,
@@ -126,6 +128,23 @@ export const REQUESTS = {
   'workflow.start': z.object({ workflowId: Id, input: z.record(z.string(), z.unknown()).default({}) }),
   'workflow.retry': z.object({ runId: Id, useLatest: z.boolean().default(false) }),
   'schedule.preview': z.object({ schedule: Schedule }),
+  'pipeline.start': z.object({
+    pipelineId: Id,
+    /** Process again everything since this moment (epoch milliseconds). */
+    sinceTs: z.number().min(0).nullable().default(null),
+  }),
+  'pipeline.stop': z.object({ pipelineId: Id, mode: z.enum(['stop', 'drain']).default('stop') }),
+  'pipeline.fault': z.object({ pipelineId: Id, nodeId: Id, spec: FaultSpec.nullable() }),
+  'dlq.list': z.object({ pipelineId: Id, text: z.string().max(200).default(''), ...Page }),
+  /** `ids: null` stands for all of them. */
+  'dlq.retry': z.object({ pipelineId: Id, ids: z.array(z.number().int()).max(10_000).nullable() }),
+  'dlq.remove': z.object({ pipelineId: Id, ids: z.array(z.number().int()).max(10_000).nullable() }),
+  'line.start': z.object({ lineId: Id, environmentId: Id.nullable() }),
+  'line.stop': z.object({ lineId: Id }),
+  'load.start': z.object({ loadTestId: Id, environmentId: Id.nullable() }),
+  'load.stop': z.object({ loadTestId: Id }),
+  'monitor.now': z.null(),
+  'monitor.history': z.object({ subject: z.string().max(200), since: z.number().min(0) }),
   'run.cancel': z.object({ runId: Id }),
   'run.list': RunQuery,
   'run.get': z.object({ runId: Id }),
@@ -193,6 +212,18 @@ export interface Responses {
   'workflow.start': { runId: string };
   'workflow.retry': null;
   'schedule.preview': { next: number[]; error: string };
+  'pipeline.start': { runId: string };
+  'pipeline.stop': { complete: boolean };
+  'pipeline.fault': null;
+  'dlq.list': { total: number; items: DeadLetterRow[] };
+  'dlq.retry': { count: number };
+  'dlq.remove': { count: number };
+  'line.start': { runId: string };
+  'line.stop': null;
+  'load.start': { runId: string };
+  'load.stop': null;
+  'monitor.now': MonitorSnapshot;
+  'monitor.history': MetricPoint[];
   'run.cancel': null;
   'run.list': { total: number; items: RunRecord[] };
   'run.get': { run: RunRecord; snapshot: RunSnapshot };
@@ -213,6 +244,137 @@ export interface Responses {
   'sample.install': { scenarioIds: string[] };
 }
 
+export interface StreamStatus {
+  pipelineId: string;
+  name: string;
+  runId: string;
+  state: 'starting' | 'running' | 'waiting' | 'draining' | 'stopped' | 'failed' | 'restarting';
+  reason: string;
+  startedAt: number;
+  restarts: number;
+  counters: {
+    read: number;
+    delivered: number;
+    filtered: number;
+    duplicates: number;
+    dead: number;
+    retries: number;
+    dropped: number;
+    reconnects: number;
+  };
+  /** Delivered and read during the last second. */
+  perSecond: number;
+  readPerSecond: number;
+  inFlight: number;
+  lag: number;
+  partitions: number;
+  queues: Record<string, { size: number; peak: number; limit: number }>;
+  p50: number;
+  p95: number;
+  p99: number;
+  busy: number;
+  heapMb: number;
+  workers: number;
+}
+export interface DeadLetterRow {
+  id: number;
+  ts: number;
+  nodeId: string;
+  error: string;
+  attempts: number;
+  status: 'dead' | 'retry' | 'busy';
+  origin: string;
+  payload: unknown;
+  headers: Record<string, string>;
+  address: string;
+  correlationId: string;
+  eventTs: number;
+}
+export interface StationView {
+  id: string;
+  name: string;
+  kind: Station['kind'];
+  state: 'idle' | 'busy' | 'blocked' | 'down' | 'waiting';
+  inside: number;
+  capacity: number;
+  done: number;
+  rejected: number;
+  failures: number;
+  busy: number;
+  down: number;
+  blocked: number;
+}
+export interface LineStatus {
+  lineId: string;
+  name: string;
+  runId: string;
+  startedAt: number;
+  items: number;
+  created: number;
+  finished: number;
+  rejected: number;
+  inside: number;
+  avgLeadMs: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+  lastError: string;
+  stations: StationView[];
+}
+export interface LoadStatus {
+  loadTestId: string;
+  name: string;
+  runId: string;
+  startedAt: number;
+  durationMs: number;
+  finishing: boolean;
+  figures: {
+    sent: number;
+    ok: number;
+    failed: number;
+    behindMs: number;
+    inFlight: number;
+    peakInFlight: number;
+    seconds: number;
+    rate: number;
+    peakRate: number;
+    p50: number;
+    p95: number;
+    p99: number;
+    max: number;
+    errorRate: number;
+    received: number;
+    lost: number;
+    duplicates: number;
+    e2eP95: number;
+    e2eP99: number;
+  };
+  perSecond: number;
+  recentP95: number;
+  recentP99: number;
+  errors: { text: string; count: number }[];
+}
+export interface ProcessView {
+  name: string;
+  /** Percent of one core. */
+  cpu: number;
+  memoryMb: number;
+}
+/** What is going on at one moment, sent to the UI every second. */
+export interface MonitorSnapshot {
+  ts: number;
+  processes: ProcessView[];
+  engine: { busy: number; heapMb: number };
+  scenarios: { active: number; waiting: number };
+  workflows: { active: number; waiting: number; started: number; passed: number; failed: number; perSecond: number };
+  streams: StreamStatus[];
+  lines: LineStatus[];
+  loads: LoadStatus[];
+  endpoints: number;
+}
+/** One point of a curve. */
+export type MetricPoint = { ts: number } & Record<string, number>;
+
 export interface NodeProgress {
   running: number;
   passed: number;
@@ -224,6 +386,9 @@ export interface NodeProgress {
 export interface Events {
   'run.progress': { runId: string; nodes: Record<string, NodeProgress>; messages: number; elapsedMs: number };
   'run.finished': { runId: string; kind: RunKind; status: RunStatus; error: string };
+  monitor: MonitorSnapshot;
+  /** A stream of the app that could not start yet. */
+  'pipeline.problem': { pipelineId: string; error: string };
   /** A schedule that could not start its workflow. */
   'workflow.schedule': { workflowId: string; error: string };
   'endpoint.status': { channelId: string; side: 'peer' | 'system'; state: string; reason: string };
@@ -234,6 +399,8 @@ export const EVENT_NAMES: EventName[] = [
   'run.progress',
   'run.finished',
   'workflow.schedule',
+  'pipeline.problem',
+  'monitor',
   'endpoint.status',
   'host.status',
 ];

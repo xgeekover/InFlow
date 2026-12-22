@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MANIFESTS, peerConfig } from '../../src/adapters/registry.ts';
 import { ControlPlane } from '../../src/host/control-plane.ts';
+import { DataPlane } from '../../src/host/data-plane.ts';
 import { startStorage } from '../../src/host/storage-client.ts';
 import {
   type EventName,
@@ -20,6 +21,7 @@ export async function startControlPlane(dir = mkdtempSync(join(tmpdir(), 'wb-'))
   const waiting: (() => void)[] = [];
   const secrets = new Map<string, string>();
   const { storage, stop } = startStorage(join(dir, 'flowcraft.db'), () => {});
+  let data!: DataPlane;
   const plane = new ControlPlane({
     storage,
     manifests: MANIFESTS,
@@ -28,6 +30,10 @@ export async function startControlPlane(dir = mkdtempSync(join(tmpdir(), 'wb-'))
     resolveSecrets: async (items) =>
       Object.fromEntries(items.flatMap((i) => (secrets.has(i.id) ? [[i.id, secrets.get(i.id)!]] : []))),
     sealSecret: async () => null,
+    data: (events) => {
+      data = new DataPlane(events);
+      return data;
+    },
     emit: (name, data) => {
       events.push({ name, data });
       for (const w of waiting.splice(0)) w();
@@ -72,6 +78,7 @@ export async function startControlPlane(dir = mkdtempSync(join(tmpdir(), 'wb-'))
   };
   return {
     plane,
+    data,
     storage,
     invoke,
     installSample,

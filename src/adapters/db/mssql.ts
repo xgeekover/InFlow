@@ -1,7 +1,7 @@
 import { Connection, Request, TYPES } from 'tedious';
 import type { Config, ProtocolAdapter } from '../../core/port.ts';
 import { mssqlManifest } from './manifest.ts';
-import { DbEndpoint, type Driver, numberOf, Pool, type QueryResult } from './shared.ts';
+import { type Binds, DbEndpoint, type Driver, numberOf, Pool, type QueryResult } from './shared.ts';
 
 type Tracked = Connection & { ended?: boolean };
 
@@ -10,6 +10,20 @@ function typeFor(value: unknown) {
   if (typeof value === 'number')
     return Number.isInteger(value) ? (Math.abs(value) <= 2147483647 ? TYPES.Int : TYPES.BigInt) : TYPES.Float;
   return TYPES.NVarChar;
+}
+
+function checkNamed(binds: Binds) {
+  if (Array.isArray(binds) && binds.length > 0)
+    throw new Error('SQL Server binds by name, so the payload must be a JSON object');
+}
+function bind(request: Request, binds: Binds) {
+  checkNamed(binds);
+  for (const [name, value] of Object.entries(binds))
+    request.addParameter(
+      name,
+      typeFor(value),
+      value !== null && typeof value === 'object' ? JSON.stringify(value) : value,
+    );
 }
 
 class MssqlDriver implements Driver {
@@ -59,13 +73,44 @@ class MssqlDriver implements Driver {
   async close() {
     this.pool.close();
   }
+  batch(sql: string, list: Binds[], signal: AbortSignal): Promise<void> {
+    return this.pool.use(
+      async (c) => {
+        const cancel = () => c.cancel();
+        const step = (begin: (done: (e?: Error | null) => void) => void) =>
+          new Promise<void>((resolve, reject) => {
+            signal.throwIfAborted();
+            begin((e) => (signal.aborted ? reject(signal.reason) : e ? reject(e) : resolve()));
+          });
+        signal.addEventListener('abort', cancel, { once: true });
+        try {
+          await step((done) => c.beginTransaction(done));
+          try {
+            for (const binds of list)
+              await step((done) => {
+                const request = new Request(sql, done);
+                bind(request, binds);
+                c.execSql(request);
+              });
+            await step((done) => c.commitTransaction(done));
+          } catch (e) {
+            // The server rolls back by itself after some errors, and says so when it is asked again.
+            await new Promise<void>((resolve) => c.rollbackTransaction(() => resolve()));
+            throw e;
+          }
+        } finally {
+          signal.removeEventListener('abort', cancel);
+        }
+      },
+      (c) => !c.ended,
+    );
+  }
   run(
     sql: string,
     binds: unknown[] | Record<string, unknown>,
     { maxRows, signal }: { maxRows: number; signal: AbortSignal },
   ): Promise<QueryResult> {
-    if (Array.isArray(binds) && binds.length > 0)
-      throw new Error('SQL Server binds by name, so the payload must be a JSON object');
+    checkNamed(binds);
     return this.pool.use(
       (c) =>
         new Promise((resolve, reject) => {
@@ -80,12 +125,7 @@ class MssqlDriver implements Driver {
           });
           const cancel = () => c.cancel();
           signal.addEventListener('abort', cancel, { once: true });
-          for (const [name, value] of Object.entries(binds))
-            request.addParameter(
-              name,
-              typeFor(value),
-              value !== null && typeof value === 'object' ? JSON.stringify(value) : value,
-            );
+          bind(request, binds);
           request.on('row', (columns: { metadata: { colName: string }; value: unknown }[]) => {
             seen++;
             if (rows.length < maxRows)
