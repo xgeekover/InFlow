@@ -132,21 +132,23 @@ export async function analyzeRun(
   return answer.trim().slice(0, 20_000);
 }
 
-const Draft = z.object({
-  name: z.string(),
-  description: z.string(),
-  nodes: z.array(
-    z.object({
-      id: z.string(),
-      kind: z.enum(Object.keys(NODE_DATA) as [keyof typeof NODE_DATA]),
-      label: z.string(),
-      data: z.string().describe('JSON object with the settings of this node kind'),
-    }),
-  ),
-  edges: z.array(
-    z.object({ source: z.string(), target: z.string(), handle: z.enum(['out', 'true', 'false', 'body', 'done']) }),
-  ),
-});
+/** Only the steps that this kind of flow has. */
+const draftOf = (type: GraphType) =>
+  z.object({
+    name: z.string(),
+    description: z.string(),
+    nodes: z.array(
+      z.object({
+        id: z.string(),
+        kind: z.enum(KINDS[type]),
+        label: z.string(),
+        data: z.string().describe('JSON object with the settings of this node kind'),
+      }),
+    ),
+    edges: z.array(
+      z.object({ source: z.string(), target: z.string(), handle: z.enum(['out', 'true', 'false', 'body', 'done']) }),
+    ),
+  });
 
 const STEPS = `- Exactly one "start". Every path finishes at an "end".
 - Every output leads to one node; only "fork" may lead to several, and all its branches meet at one "join".
@@ -227,7 +229,7 @@ export async function draftFlow(
     mappings: defs.mappings.map((m) => ({ id: m.id, name: m.name })),
     schemas: defs.schemas.map((s) => ({ id: s.id, name: s.name })),
   };
-  const schema = z.toJSONSchema(Draft) as Record<string, unknown>;
+  const schema = z.toJSONSchema(draftOf(type)) as Record<string, unknown>;
   delete schema.$schema;
   const answer = await provider.ask(
     planner(
@@ -255,7 +257,7 @@ export function toFlow(answer: string, type: GraphType = 'scenario'): Scenario |
   } catch {
     throw wrong('it is not JSON');
   }
-  const draft = Draft.safeParse(raw);
+  const draft = draftOf(type).safeParse(raw);
   if (!draft.success) throw wrong(z.prettifyError(draft.error).slice(0, 300));
   // Its IDs are names the model made up; the app uses its own.
   const ids = new Map(draft.data.nodes.map((n) => [n.id, randomUUID()]));
@@ -269,8 +271,6 @@ export function toFlow(answer: string, type: GraphType = 'scenario'): Scenario |
       throw wrong(`${n.label || n.id}: ${(e as Error).message}`);
     }
   });
-  const foreign = draft.data.nodes.find((n) => !(KINDS[type] as readonly string[]).includes(n.kind));
-  if (foreign) throw wrong(`${foreign.label || foreign.id}: a step of the kind ${foreign.kind} does not belong here`);
   const flow = FLOWS[type].safeParse({
     id: randomUUID(),
     name: draft.data.name.trim().slice(0, 120) || 'AI',
