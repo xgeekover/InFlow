@@ -193,6 +193,24 @@ test('a typed password is part of what is saved, and closing asks about unsaved 
   await app.close().catch(() => {});
 });
 
+test('the app recovers when the engine process dies in the middle of a run', async ({ dataDir }) => {
+  const { app, page } = await launch(dataDir);
+  await installSample(page);
+  await page.getByRole('button', { name: '실행', exact: true }).click();
+  await expect(page.getByTestId('run-state')).toContainText('실행 중');
+  await app.evaluate(({ app: electron }) => {
+    const engine = electron.getAppMetrics().find((m) => m.type === 'Utility' && /engine/i.test(m.name ?? ''));
+    process.kill(engine!.pid, 'SIGKILL');
+  });
+  await expect(page.getByTestId('run-state')).toContainText('중단');
+  await expect(page.getByRole('alert')).toBeHidden({ timeout: 15_000 });
+  await run(page, '성공');
+  await page.getByTestId('nav-runs').click();
+  await expect(page.getByTestId('run-item')).toHaveCount(2);
+  await expect(page.getByTestId('run-item').last()).toContainText('중단');
+  await app.close();
+});
+
 test('the window has no way out of the sandbox', async ({ dataDir }) => {
   const { app, page } = await launch(dataDir);
   const seen = await page.evaluate(async () => {
