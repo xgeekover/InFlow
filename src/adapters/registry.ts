@@ -1,6 +1,8 @@
 import type { AdapterManifest, Config, ProtocolAdapter } from '../core/port.ts';
 import { mariadbManifest, mssqlManifest, oracleManifest, postgresManifest } from './db/manifest.ts';
+import { kafkaManifest, kafkaPeer } from './kafka/manifest.ts';
 import { mqttManifest, mqttPeer } from './mqtt/manifest.ts';
+import { opcuaManifest, opcuaPeer } from './opcua/manifest.ts';
 import { restManifest, restPeer } from './rest/manifest.ts';
 import { tcpManifest, tcpPeer } from './tcp/manifest.ts';
 import { websocketManifest, websocketPeer } from './websocket/manifest.ts';
@@ -23,6 +25,8 @@ export const ADAPTERS: AdapterEntry[] = [
     load: async () => (await import('./websocket/adapter.ts')).websocketAdapter,
   },
   { manifest: mqttManifest, peer: mqttPeer, load: async () => (await import('./mqtt/adapter.ts')).mqttAdapter },
+  { manifest: opcuaManifest, peer: opcuaPeer, load: async () => (await import('./opcua/adapter.ts')).opcuaAdapter },
+  { manifest: kafkaManifest, peer: kafkaPeer, load: async () => (await import('./kafka/adapter.ts')).kafkaAdapter },
   { manifest: postgresManifest, load: async () => (await import('./db/postgres.ts')).postgresAdapter },
   { manifest: mariadbManifest, load: async () => (await import('./db/mariadb.ts')).mariadbAdapter },
   { manifest: mssqlManifest, load: async () => (await import('./db/mssql.ts')).mssqlAdapter },
