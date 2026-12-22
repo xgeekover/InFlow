@@ -1,0 +1,114 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@xyflow/react/dist/style.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Neutral surfaces with a slight green cast, one teal accent, and colour kept for state. */
+:root {
+  color-scheme: light;
+  --background: oklch(0.975 0.004 190);
+  --surface: oklch(1 0 0);
+  --muted: oklch(0.95 0.006 190);
+  --border: oklch(0.89 0.008 190);
+  --foreground: oklch(0.24 0.02 210);
+  --muted-foreground: oklch(0.48 0.018 210);
+  --primary: oklch(0.47 0.085 195);
+  --primary-foreground: oklch(0.99 0.005 190);
+  --ring: oklch(0.6 0.1 195);
+  --ok: oklch(0.5 0.13 150);
+  --bad: oklch(0.53 0.19 25);
+  --warn: oklch(0.55 0.12 70);
+  --busy: oklch(0.52 0.14 250);
+}
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.19 0.012 210);
+  --surface: oklch(0.235 0.014 210);
+  --muted: oklch(0.285 0.016 210);
+  --border: oklch(0.35 0.018 210);
+  --foreground: oklch(0.94 0.008 190);
+  --muted-foreground: oklch(0.73 0.015 200);
+  --primary: oklch(0.74 0.1 190);
+  --primary-foreground: oklch(0.2 0.02 200);
+  --ring: oklch(0.7 0.1 190);
+  --ok: oklch(0.76 0.15 150);
+  --bad: oklch(0.72 0.16 25);
+  --warn: oklch(0.8 0.13 80);
+  --busy: oklch(0.74 0.12 250);
+}
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ring: var(--ring);
+  --color-ok: var(--ok);
+  --color-bad: var(--bad);
+  --color-warn: var(--warn);
+  --color-busy: var(--busy);
+  --font-sans:
+    system-ui, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  --font-mono:
+    ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "D2Coding", "Noto Sans Mono CJK KR", monospace;
+}
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+  button:not(:disabled),
+  [role="tab"],
+  [role="option"] {
+    cursor: pointer;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+.react-flow {
+  --xy-background-color: var(--background);
+  --xy-background-pattern-color: var(--border);
+  --xy-edge-stroke: var(--muted-foreground);
+  --xy-edge-stroke-selected: var(--primary);
+  --xy-edge-label-background-color: var(--surface);
+  --xy-edge-label-color: var(--foreground);
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-color: var(--foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-button-background-color-hover: var(--muted);
+  --xy-minimap-background-color: var(--surface);
+  --xy-minimap-mask-background-color: color-mix(in oklch, var(--background) 70%, transparent);
+  --xy-attribution-background-color: transparent;
+}
+.react-flow__handle {
+  width: 11px;
+  height: 11px;
+  background: var(--surface);
+  border: 2px solid var(--muted-foreground);
+}
+.react-flow__handle:hover {
+  border-color: var(--primary);
+}

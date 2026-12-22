@@ -4,7 +4,6 @@ import { validateScenario } from '../core/graph.ts';
 import { applyMapping } from '../core/mapping.ts';
 import type { AdapterManifest, Config } from '../core/port.ts';
 import { encodeWithSchema, validateMessage } from '../core/schema.ts';
-import { EMPTY_ENVIRONMENT } from '../shared/defaults.ts';
 import type { EventName, Events, RequestName, Responses, RunSnapshot } from '../shared/ipc.ts';
 import { Settings } from '../shared/ipc.ts';
 import type {
@@ -18,6 +17,7 @@ import type {
 } from '../shared/model.ts';
 import { AppError } from '../shared/rpc.ts';
 import { analyzeRun, draftScenario } from './ai/assistant.ts';
+import { createProvider } from './ai/provider.ts';
 import { EndpointPool } from './endpoint-pool.ts';
 import { writeReport } from './report/writer.ts';
 import { RunSession } from './run-session.ts';
@@ -259,6 +259,10 @@ export class Workbench {
       await this.deps.storage.setSetting('app', next);
       return next;
     },
+    'ai.models': async (_: null, signal: AbortSignal) => {
+      const { ai } = await this.settings();
+      return createProvider(ai, await this.aiKey(ai.secretId)).models(signal);
+    },
     'ai.analyzeRun': async ({ runId, language }: { runId: string; language: 'ko' | 'en' }, signal: AbortSignal) => {
       const { ai } = await this.settings();
       const { run, snapshot } = await this.deps.storage.run(runId);
@@ -312,7 +316,7 @@ export class Workbench {
     const defs = await this.definitions();
     const scenario = ((await this.deps.storage.list('scenarios')) as Scenario[]).find((s) => s.id === scenarioId);
     if (!scenario) throw new AppError('notFound', 'The scenario does not exist');
-    const environment = (await this.environment(environmentId)) ?? EMPTY_ENVIRONMENT;
+    const environment = (await this.environment(environmentId))!;
     const issues = validateScenario(scenario, defs, environment, this.deps.manifests).filter(
       (i) => i.severity === 'error',
     );

@@ -54,10 +54,21 @@ export async function startWorkbench(dir = mkdtempSync(join(tmpdir(), 'wb-'))) {
     const { runId } = await invoke('run.start', { scenarioId, environmentId });
     return { ...(await finished(runId)), ...(await invoke('run.get', { runId })) };
   };
+  /** The sample factory on ports of its own, so test files can run side by side. */
+  const installSample = async (offset: number) => {
+    await invoke('sample.install', null);
+    for (const c of await invoke('entity.list', { kind: 'channels' })) {
+      const channel = c as EntityOf<'channels'>;
+      const port = channel.virtualConfig?.port;
+      if (typeof port === 'number')
+        await save('channels', { ...channel, virtualConfig: { ...channel.virtualConfig, port: port + offset } });
+    }
+  };
   return {
     workbench,
     storage,
     invoke,
+    installSample,
     save,
     finished,
     execute,

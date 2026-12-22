@@ -86,6 +86,7 @@ export const REQUESTS = {
   'secret.status': z.null(),
   'settings.get': z.null(),
   'settings.set': Settings.partial(),
+  'ai.models': z.null(),
   'ai.analyzeRun': z.object({ runId: Id, language: z.enum(['ko', 'en']) }),
   'ai.draftScenario': z.object({ prompt: z.string().trim().min(1).max(4000), language: z.enum(['ko', 'en']) }),
   'sample.install': z.null(),
@@ -147,6 +148,7 @@ export interface Responses {
   'secret.status': SecretStatus;
   'settings.get': Settings;
   'settings.set': Settings;
+  'ai.models': string[];
   'ai.analyzeRun': { text: string };
   'ai.draftScenario': { scenario: Scenario; issues: GraphIssue[] };
   'sample.install': { scenarioIds: string[] };
