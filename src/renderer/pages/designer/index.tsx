@@ -46,6 +46,7 @@ import { cn, duration, newId } from '@/lib/utils.ts';
 import type { GraphIssue } from '../../../core/graph.ts';
 import { EMPTY_ENVIRONMENT } from '../../../shared/defaults.ts';
 import type { FlowNode, NodeKind, Scenario } from '../../../shared/model.ts';
+import { BackEdge } from './back-edge.tsx';
 import { addNode, connect, duplicateNodes, emptyScenario, makeNode, removeParts, useScenarioEditor } from './editor.ts';
 import { Inspector } from './inspector.tsx';
 import { autoLayout } from './layout.ts';
@@ -56,6 +57,7 @@ const NO_ISSUES: GraphIssue[] = [];
 /** Leaves room for the status line at the top. */
 const FIT = { maxZoom: 1, padding: { top: '56px', bottom: '24px', left: '24px', right: '24px' } } as const;
 const nodeTypes = { step: StepNode };
+const edgeTypes = { back: BackEdge };
 const NEEDS_CHANNEL: NodeKind[] = ['action', 'expect', 'fault', 'verify'];
 
 export function DesignerPage() {
@@ -219,21 +221,20 @@ function Editor({
       return build().map((n) => ({ ...n, measured: measured.get(n.id) }));
     });
   }, [scenario, issues, selected.nodes, mine, defs.channels, defs.mappings, t]);
-  const edges = useMemo<Edge[]>(
-    () =>
-      scenario.graph.edges.map((e) => ({
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        sourceHandle: e.handle,
-        selected: selected.edges.includes(e.id),
-        type: 'smoothstep',
-        pathOptions: { offset: 14, borderRadius: 6 },
-        animated: (mine?.nodes[e.target]?.running ?? 0) > 0,
-        markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
-      })),
-    [scenario.graph.edges, selected.edges, mine],
-  );
+  const edges = useMemo<Edge[]>(() => {
+    const heights = new Map(scenario.graph.nodes.map((n) => [n.id, n.y]));
+    return scenario.graph.edges.map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      sourceHandle: e.handle,
+      selected: selected.edges.includes(e.id),
+      type: (heights.get(e.target) ?? 0) <= (heights.get(e.source) ?? 0) ? 'back' : 'smoothstep',
+      pathOptions: { offset: 14, borderRadius: 6 },
+      animated: (mine?.nodes[e.target]?.running ?? 0) > 0,
+      markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+    }));
+  }, [scenario.graph, selected.edges, mine]);
 
   const onNodesChange = (changes: NodeChangeset<StepNodeType>) => {
     setNodes((current) => changes.applyTo(current));
@@ -443,6 +444,7 @@ function Editor({
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
             onNodesChange={onNodesChange}
             onEdgesChange={(changes) => {
               const picked = changes.getByType('select');
@@ -456,6 +458,7 @@ function Editor({
             }}
             onConnect={(c: Connection) => change((s) => connect(s, c.source, c.target, c.sourceHandle ?? 'out'))}
             deleteKeyCode={null}
+            elevateEdgesOnSelect={false}
             minZoom={0.15}
             proOptions={{ hideAttribution: true }}
             connectionRadius={30}

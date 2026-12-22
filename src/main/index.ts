@@ -100,6 +100,9 @@ function serveUi() {
 }
 
 function lockDown() {
+  // Otherwise Chromium downloads a dictionary from Google's servers, even with no text to check.
+  session.defaultSession.setSpellCheckerEnabled(false);
+  session.defaultSession.setSpellCheckerLanguages([]);
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) =>
     callback(permission === 'clipboard-sanitized-write'),
   );

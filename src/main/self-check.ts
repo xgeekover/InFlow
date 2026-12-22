@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { app } from 'electron';
 import type { Events, RequestName, Responses } from '../shared/ipc.ts';
-import type { Channel } from '../shared/model.ts';
+import { Channel } from '../shared/model.ts';
 import type { EngineProcess } from './engine-process.ts';
 import type { SecretVault } from './secret-vault.ts';
 
@@ -17,6 +17,16 @@ interface Plan {
   out: string;
   targets?: { name: string; channel: Channel; secret?: string }[];
 }
+
+const LOGIN = { host: '127.0.0.1', port: 1, user: 'x', database: 'x' };
+const NOBODY = {
+  mqtt: { url: 'mqtt://127.0.0.1:1' },
+  kafka: { brokers: '127.0.0.1:1' },
+  postgresql: LOGIN,
+  mariadb: LOGIN,
+  mssql: LOGIN,
+  oracle: { ...LOGIN, service: 'NOBODY' },
+};
 
 /**
  * Proves that this very build works on this very PC: engine process, Workers, database, every
@@ -67,9 +77,33 @@ export async function runSelfCheck(engine: EngineProcess, vault: SecretVault, pl
       const { status, error, runId } = await finished;
       if (status !== 'passed') throw new Error(error);
       const { run } = await ask('run.get', { runId });
-      for (const format of ['html', 'xlsx'])
-        await engine.call('exportReport', { runId, format, language: 'ko', path: `${plan.out}.${id}.${format}` });
+      for (const format of ['html', 'xlsx']) {
+        const path = `${plan.out}.${id}.${format}`;
+        await engine.call('exportReport', { runId, format, language: 'ko', path });
+        if (!readFileSync(path).includes(format === 'html' ? run.scenarioName : 'xl/worksheets/sheet4.xml'))
+          throw new Error(`The ${format} report is not complete`);
+      }
       return `${run.summary!.steps.passed} steps, ${run.summary!.messages} messages`;
+    });
+  }
+  // Nothing listens on port 1, so a driver that was packaged correctly gets as far as being refused.
+  for (const [protocol, config] of Object.entries(NOBODY)) {
+    await check(`driver ${protocol}`, async () => {
+      const channel = Channel.parse({
+        id: protocol,
+        systemId: 'self-check',
+        name: protocol,
+        protocol,
+        realConfig: { ...config, connectTimeoutMs: 3000 },
+      });
+      const { ok, message } = await ask('channel.test', { channel, binding: 'real', environmentId: null });
+      if (
+        ok ||
+        !/refused|ECONNREFUSED|connect|NJS-\d+|timed? ?out/i.test(message) ||
+        /cannot find|is not a/i.test(message)
+      )
+        throw new Error(message || 'Connected to nothing');
+      return message.split('\n')[0]!.slice(0, 80);
     });
   }
   for (const { name, channel, secret } of plan.targets ?? []) {

@@ -1,0 +1,50 @@
+appId: io.github.xgeekover.mes-integration-workbench
+productName: MES Integration Workbench
+directories: { output: dist, buildResources: build }
+# Only the bundle, the database migrations and the libraries that run at run time.
+files:
+  - out/**
+  - drizzle/**
+  - package.json
+  - "!**/*.{map,md,markdown,ts,cts,mts,tsbuildinfo}"
+  - "!**/{test,tests,__tests__,example,examples,docs,.github}/**"
+  # Every driver runs as plain JavaScript, so the same package works on every OS and CPU.
+  - "!**/*.node"
+  - "!node_modules/@node-rs/**"
+asar: true
+npmRebuild: false
+publish: null
+artifactName: ${name}-${version}-${os}-${arch}.${ext}
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  enableCookieEncryption: true
+  grantFileProtocolExtraPrivileges: false
+  # Changing the fuses breaks the signature that Apple silicon insists on.
+  resetAdHocDarwinSignature: true
+win:
+  target:
+    - { target: nsis, arch: [x64] }
+    - { target: portable, arch: [x64] }
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: ${name}-${version}-setup-${arch}.${ext}
+portable:
+  artifactName: ${name}-${version}-portable-${arch}.${ext}
+mac:
+  category: public.app-category.developer-tools
+  # Signed for this PC only. A Developer ID and notarization are needed to hand it to others.
+  identity: "-"
+  hardenedRuntime: false
+  target:
+    - { target: dmg, arch: [arm64, x64] }
+    - { target: zip, arch: [arm64, x64] }
+linux:
+  category: Development
+  maintainer: xgeekover <xgeekover@users.noreply.github.com>
+  target: [AppImage, deb]
