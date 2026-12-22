@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Events } from '../../src/shared/ipc.ts';
+import type { Channel } from '../../src/shared/model.ts';
 import { behavior, rule } from '../helpers/bench.ts';
 import { chain, graph } from '../helpers/graph.ts';
 import { startWorkbench } from '../helpers/workbench.ts';
@@ -216,6 +217,38 @@ describe('workbench', () => {
     const progress = w.events.filter((e) => e.name === 'run.progress').map((e) => e.data as Events['run.progress']);
     // Progress is throttled no matter how many messages there are.
     expect(progress.length).toBeLessThan(progress.at(-1)!.elapsedMs / 150 + 5);
+  });
+
+  describe('sample', () => {
+    const problems = async (runId: string) =>
+      (await w.invoke('run.steps', { runId, status: 'failed' })).items.map((s) => `${s.label}: ${s.message}`);
+    it('runs without any server', async () => {
+      w = await startWorkbench();
+      const { scenarioIds } = await w.invoke('sample.install', null);
+      expect(scenarioIds).toHaveLength(3);
+      for (const id of ['smp-sc-flow', 'smp-sc-fault']) {
+        const r = await w.execute(id, 'smp-env-sim');
+        expect({ id, error: r.error, problems: await problems(r.runId) }).toEqual({ id, error: '', problems: [] });
+      }
+    });
+    it('runs against a real Kafka and database', async () => {
+      w = await startWorkbench();
+      await w.invoke('sample.install', null);
+      w.secrets.set('pw', 'wb_test_Pw1');
+      const channels = (await w.invoke('entity.list', { kind: 'channels' })) as Channel[];
+      const db = channels.find((c) => c.id === 'smp-db-pg')!;
+      await w.save('channels', { ...db, realConfig: { ...db.realConfig, password: { $secret: 'pw' } } });
+      const r = await w.execute('smp-sc-hybrid', 'smp-env-hybrid');
+      expect({ error: r.error, problems: await problems(r.runId) }).toEqual({ error: '', problems: [] });
+      // One correlation ID follows the order from ERP through MES and Robot.
+      const flows = await w.invoke('trace.flows', { runId: r.runId });
+      const kafka = await w.invoke('trace.query', {
+        runId: r.runId,
+        correlationId: flows[0]!.correlationId,
+        text: 'orderNo',
+      });
+      expect(new Set(kafka.items.map((t) => t.systemId))).toEqual(new Set(['smp-mes', 'smp-robot']));
+    });
   });
 
   it('keeps definitions after a restart and marks an interrupted run', async () => {
