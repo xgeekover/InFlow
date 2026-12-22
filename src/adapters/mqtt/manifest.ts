@@ -22,6 +22,7 @@ export const mqttManifest: AdapterManifest = {
   sharedMedium: true,
   // User properties exist from MQTT 5. On 3.1.1 the correlation ID has to be in the payload.
   headers: true,
+  headersExcept: { key: 'version', value: '3.1.1' },
   payload: 'bytes',
   reply: 'send',
   systemOperation: 'publish',

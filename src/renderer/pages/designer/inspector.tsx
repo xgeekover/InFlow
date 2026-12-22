@@ -340,7 +340,7 @@ function NodeForm({ node, defs, onChange }: { node: FlowNode; defs: Defs; onChan
               <Input
                 id={id}
                 className="font-mono text-xs"
-                placeholder="payload.orderNo"
+                placeholder="orderNo"
                 value={d[`${key}Key`]}
                 onChange={(e) => set({ [`${key}Key`]: e.target.value })}
               />

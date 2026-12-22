@@ -1,4 +1,8 @@
+import { COPY } from '../core/fault.ts';
 import type { Side, TraceMessage } from '../shared/model.ts';
+
+/** Status of a message that a rule or generator could not send. */
+export const LOST = 'lost';
 
 export interface JournalEntry {
   message: TraceMessage;
@@ -31,12 +35,20 @@ export class Journal {
   private readonly buckets = new Map<string, Bucket>();
   private readonly listeners = new Set<() => void>();
   count = 0;
+  bytes = 0;
 
   add(messages: TraceMessage[]) {
     for (const message of messages) {
       this.count++;
       // Responses belong to the request step; only messages in their own right can be awaited.
-      if (message.phase === 'response' || message.status === 'dropped' || message.error) continue;
+      if (message.phase === 'response' || message.operation === 'rule') continue;
+      // A failed step is reported by the step and may be repeated. Nobody repeats what a rule failed to send.
+      if (message.error && message.status !== LOST) continue;
+      if (message.direction === 'out') {
+        // Counted once per send: a message lost on the way was still sent, and an injected copy was not.
+        if (message.faults.includes(COPY)) continue;
+      } else if (message.status === 'dropped') continue;
+      this.bytes += message.size;
       const key = `${message.channelId}|${message.side}|${message.direction}`;
       let bucket = this.buckets.get(key);
       if (!bucket) {

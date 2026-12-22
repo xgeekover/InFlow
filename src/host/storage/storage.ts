@@ -1,5 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
-import { and, asc, count, desc, eq, inArray, like, ne, or, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, ne, or, type SQL, sql } from 'drizzle-orm';
+import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { StepQuery, StepRow, TraceQuery, TraceRow } from '../../shared/ipc.ts';
 import {
   ENTITIES,
@@ -44,7 +45,17 @@ function fromRow(row: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** SQLite's own LIKE wildcards in user text are matched literally. */
-const contains = (text: string) => `%${text.replace(/[%_]/g, '')}%`;
+const contains = (column: SQLiteColumn, text: string) =>
+  sql`${column} LIKE ${`%${text.replace(/[\\%_]/g, '\\$&')}%`} ESCAPE '\\'`;
+
+/** One message that cannot be written as JSON must not cost the whole batch. */
+function jsonOf(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? 'null';
+  } catch (e) {
+    return JSON.stringify(`(not stored: ${(e as Error).message})`);
+  }
+}
 
 export class Storage {
   private readonly db: DatabaseSync;
@@ -168,7 +179,7 @@ export class Storage {
     this.db.exec('BEGIN');
     try {
       for (const m of traces) {
-        const text = JSON.stringify(m.payload) ?? 'null';
+        const text = jsonOf(m.payload);
         // A cut payload is stored as a JSON string, so reading it back never fails.
         const payload =
           text.length > MAX_PAYLOAD ? JSON.stringify(`${text.slice(0, MAX_PAYLOAD)}… (${text.length})`) : text;
@@ -206,7 +217,7 @@ export class Storage {
           s.attempts,
           s.correlationId,
           s.message,
-          JSON.stringify({ assertions: s.assertions, data: s.data ?? null }),
+          jsonOf({ assertions: s.assertions, data: s.data ?? null }),
         );
       }
       this.db.exec('COMMIT');
@@ -244,11 +255,7 @@ export class Storage {
       q.channelId ? eq(c.channelId, q.channelId) : undefined,
       q.onlyProblems ? or(ne(c.error, ''), ne(c.faults, [])) : undefined,
       q.text
-        ? or(
-            like(c.payload, contains(q.text)),
-            like(c.address, contains(q.text)),
-            like(c.correlationId, contains(q.text)),
-          )
+        ? or(contains(c.payload, q.text), contains(c.address, q.text), contains(c.correlationId, q.text))
         : undefined,
     ];
     const where = and(...filters);

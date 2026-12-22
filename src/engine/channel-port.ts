@@ -1,5 +1,6 @@
-import type { AdapterManifest } from '../core/port.ts';
+import { type AdapterManifest, correlates } from '../core/port.ts';
 import type { Binding, Channel, FaultSpec, Side } from '../shared/model.ts';
+import { untilAborted } from './abort.ts';
 import type { JournalQuery } from './journal.ts';
 import type { EndpointHandle, ExecuteRequest, ExecuteResult } from './types.ts';
 
@@ -35,7 +36,7 @@ export class ChannelPort {
 
   async execute(actor: Side, request: ExecuteRequest, signal: AbortSignal): Promise<ExecuteResult> {
     if (actor === 'system' && this.binding === 'real') throw new RealSystemActs(this.channel.name);
-    return (await this.endpoint(actor)).execute(request, signal);
+    return (await untilAborted(this.endpoint(actor), signal)).execute(request, signal);
   }
 
   /** Which messages show what the system received, emitted, or was sent. */
@@ -47,10 +48,18 @@ export class ChannelPort {
     throw new Error(`What ${this.channel.name} receives cannot be observed on a real ${this.manifest.label} system`);
   }
 
-  /** Whether messages arrive with a correlation ID. Without one, a wait cannot filter by it. */
+  /**
+   * Where a delivery check starts counting. A simulator's own record is used when there is one,
+   * because the receiving end does not see what was lost on the way.
+   */
+  origin(what: 'received' | 'emitted' | 'sent'): Pick<JournalQuery, 'side' | 'direction'> {
+    if (what === 'emitted' && this.binding === 'virtual' && this.manifest.simulator !== 'none')
+      return { side: 'system', direction: 'out' };
+    return this.observation(what);
+  }
+
   get correlates(): boolean {
-    const { source } = this.channel.correlation;
-    return source === 'payload' || (source === 'header' && this.manifest.headers);
+    return correlates(this.manifest, this.channel, this.binding);
   }
 
   /** Faults act on the simulated system when there is one, otherwise on our own connection. */

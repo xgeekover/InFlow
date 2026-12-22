@@ -58,6 +58,12 @@ export const Settings = z.object({
   ai: AiSettings.default(() => AiSettings.parse({})),
 });
 export type Settings = z.infer<typeof Settings>;
+/** Without defaults: a field that is not sent must stay as it is, not go back to its first value. */
+export const SettingsPatch = z.object({
+  language: z.enum(['ko', 'en']).optional(),
+  theme: z.enum(['system', 'light', 'dark']).optional(),
+  ai: AiSettings.optional(),
+});
 
 export const REQUESTS = {
   'catalog.manifests': z.null(),
@@ -85,7 +91,7 @@ export const REQUESTS = {
   'secret.remove': z.object({ id: Id }),
   'secret.status': z.null(),
   'settings.get': z.null(),
-  'settings.set': Settings.partial(),
+  'settings.set': SettingsPatch,
   'ai.models': z.null(),
   'ai.analyzeRun': z.object({ runId: Id, language: z.enum(['ko', 'en']) }),
   'ai.draftScenario': z.object({ prompt: z.string().trim().min(1).max(4000), language: z.enum(['ko', 'en']) }),

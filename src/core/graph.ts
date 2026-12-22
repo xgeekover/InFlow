@@ -1,6 +1,6 @@
 import type { Definitions, Environment, FlowEdge, FlowGraph, FlowNode, Scenario } from '../shared/model.ts';
 import { bindingOf } from './mode.ts';
-import type { AdapterManifest } from './port.ts';
+import { type AdapterManifest, correlates } from './port.ts';
 
 export interface GraphIssue {
   nodeId: string | null;
@@ -16,6 +16,8 @@ export interface GraphIssue {
     | 'cycle'
     | 'forkNoJoin'
     | 'forkSplitJoin'
+    | 'sharedJoin'
+    | 'reservedName'
     | 'strayJoin'
     | 'loopNoReturn'
     | 'missingRef'
@@ -24,7 +26,8 @@ export interface GraphIssue {
     | 'notObservable'
     | 'systemActorOnReal'
     | 'noSimulator'
-    | 'faultSpecMissing';
+    | 'faultSpecMissing'
+    | 'noCorrelation';
   detail?: string;
 }
 
@@ -44,6 +47,22 @@ export const OUTPUTS: Record<FlowNode['kind'], string[]> = {
   join: ['out'],
   loop: ['body', 'done'],
 };
+
+/** Names a check uses for the last result. A variable with the same name would never be seen. */
+export const RESERVED = new Set([
+  'last',
+  'payload',
+  'status',
+  'headers',
+  'durationMs',
+  'count',
+  'address',
+  'operation',
+  'env',
+  'run',
+  'loop',
+  'correlationId',
+]);
 
 export class GraphIndex {
   readonly nodes: Map<string, FlowNode>;
@@ -71,6 +90,8 @@ interface Reach {
   joins: Set<string>;
   loops: Set<string>;
   ends: boolean;
+  /** Joins that a fork on the way has already closed. */
+  closed: Set<string>;
 }
 
 export function validateGraph(graph: FlowGraph): GraphIssue[] {
@@ -106,13 +127,26 @@ export function validateGraph(graph: FlowGraph): GraphIssue[] {
   const visited = new Set<string>();
   const memo = new Map<string, Reach>();
   const active = new Set<string>();
-  const empty = (): Reach => ({ joins: new Set(), loops: new Set(), ends: false });
+  const empty = (): Reach => ({ joins: new Set(), loops: new Set(), ends: false, closed: new Set() });
   const merge = (into: Reach, from: Reach) => {
     for (const j of from.joins) into.joins.add(j);
     for (const l of from.loops) into.loops.add(l);
+    for (const c of from.closed) into.closed.add(c);
     into.ends ||= from.ends;
   };
 
+  /** Follows one output. One that leads nowhere ends the scenario, which inside a loop is never meant. */
+  const follow = (from: string, handle: string, openLoops: string[]): Reach => {
+    const to = index.next(from, handle)[0];
+    if (to === undefined && (openLoops.length > 0 || index.nodes.get(from)!.kind === 'condition'))
+      issues.push({
+        nodeId: from,
+        severity: openLoops.length > 0 ? 'error' : 'warning',
+        code: 'missingOutput',
+        detail: handle,
+      });
+    return walk(to, openLoops);
+  };
   const walk = (id: string | undefined, openLoops: string[]): Reach => {
     if (id === undefined) return { ...empty(), ends: true };
     if (openLoops.includes(id)) return { ...empty(), loops: new Set([id]) };
@@ -133,33 +167,44 @@ export function validateGraph(graph: FlowGraph): GraphIssue[] {
     const reach = empty();
     if (node.kind === 'end') reach.ends = true;
     else if (node.kind === 'condition') {
-      merge(reach, walk(index.next(id, 'true')[0], openLoops));
-      merge(reach, walk(index.next(id, 'false')[0], openLoops));
+      merge(reach, follow(id, 'true', openLoops));
+      merge(reach, follow(id, 'false', openLoops));
     } else if (node.kind === 'loop') {
       const body = walk(index.next(id, 'body')[0], [...openLoops, id]);
       if (!body.loops.has(id) || body.joins.size > 0)
         issues.push({ nodeId: id, severity: 'error', code: 'loopNoReturn' });
       for (const l of body.loops) if (l !== id) issues.push({ nodeId: id, severity: 'error', code: 'loopNoReturn' });
-      merge(reach, walk(index.next(id, 'done')[0], openLoops));
+      merge(reach, follow(id, 'done', openLoops));
     } else if (node.kind === 'fork') {
       const joins = new Set<string>();
       let stopped = false;
+      const closed: string[] = [];
       for (const target of index.next(id)) {
         // A branch cannot leave the loop that contains the fork, so no loop is open for it.
         const branch = walk(target, openLoops);
         if (branch.loops.size > 0) issues.push({ nodeId: id, severity: 'error', code: 'forkNoJoin' });
         for (const j of branch.joins) joins.add(j);
+        closed.push(...branch.closed);
         stopped ||= branch.ends;
       }
+      for (const c of closed) reach.closed.add(c);
       if (joins.size > 1) issues.push({ nodeId: id, severity: 'error', code: 'forkSplitJoin' });
       else if (joins.size === 0) {
         reach.ends = true;
+        const twice = closed.find((c, i) => closed.indexOf(c) !== i);
+        if (twice) issues.push({ nodeId: twice, severity: 'error', code: 'sharedJoin' });
         if (openLoops.length > 0) issues.push({ nodeId: id, severity: 'error', code: 'forkNoJoin' });
       } else {
         if (stopped) issues.push({ nodeId: id, severity: 'warning', code: 'forkNoJoin' });
-        merge(reach, walk(index.next([...joins][0]!)[0], openLoops));
+        const join = [...joins][0]!;
+        // The steps after a join run once for the fork it closes, so a second fork would run them again.
+        // Forks on the two sides of a condition may share one, because only one of them ever runs.
+        closed.push(join);
+        if (new Set(closed).size < closed.length) issues.push({ nodeId: join, severity: 'error', code: 'sharedJoin' });
+        reach.closed.add(join);
+        merge(reach, follow(join, 'out', openLoops));
       }
-    } else merge(reach, walk(index.next(id)[0], openLoops));
+    } else merge(reach, follow(id, 'out', openLoops));
     active.delete(id);
     memo.set(key, reach);
     return reach;
@@ -227,7 +272,11 @@ export function validateScenario(
     if (binding === 'virtual' && manifest.simulator === 'none') add(nodeId, 'notObservable', found.channel.name);
   };
 
+  for (const name of Object.keys(scenario.variables))
+    if (RESERVED.has(name)) issues.push({ nodeId: null, severity: 'error', code: 'reservedName', detail: name });
   for (const n of scenario.graph.nodes) {
+    const names = n.kind === 'set' ? Object.keys(n.data.values) : 'saveAs' in n.data ? [n.data.saveAs] : [];
+    for (const name of names) if (RESERVED.has(name)) add(n.id, 'reservedName', name);
     if (n.kind === 'action') {
       const found = checkChannel(n.id, n.data.channelId);
       if (!found) continue;
@@ -241,6 +290,11 @@ export function validateScenario(
         add(n.id, 'missingRef', 'schema');
     } else if (n.kind === 'expect') {
       checkObserved(n.id, n.data.channelId, n.data.observe);
+      const channel = channels.get(n.data.channelId);
+      const manifest = channel && byProtocol.get(channel.protocol);
+      const binding = channel && environment ? bindingOf(environment, channel.systemId) : 'virtual';
+      if (n.data.matchCorrelation && channel && manifest && !correlates(manifest, channel, binding))
+        add(n.id, 'noCorrelation', channel.name, 'warning');
       if (n.data.schemaId && !defs.schemas.some((s) => s.id === n.data.schemaId)) add(n.id, 'missingRef', 'schema');
     } else if (n.kind === 'verify') {
       checkObserved(n.id, n.data.fromChannelId, n.data.fromSide);

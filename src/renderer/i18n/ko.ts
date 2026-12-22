@@ -200,6 +200,7 @@ const ko = {
     invalidJson: 'JSON 형식이 아닙니다',
   },
   fault: {
+    copy: '사본',
     delay: '지연',
     drop: '유실',
     duplicate: '중복',
@@ -235,6 +236,9 @@ const ko = {
     cycle: '반복 노드 없이 되돌아갑니다',
     forkNoJoin: '병렬 분기가 모으기에서 만나지 않습니다',
     forkSplitJoin: '병렬 분기가 서로 다른 모으기로 갑니다',
+    sharedJoin: '병렬 분기 두 개가 이 모으기를 함께 씁니다. 각각 따로 두세요',
+    noCorrelation: '이 채널은 correlation ID를 싣지 않아 다른 흐름의 메시지도 셉니다',
+    reservedName: '앱이 쓰는 변수 이름입니다. 다른 이름으로 바꾸세요',
     strayJoin: '병렬 시작 없이 모으기만 있습니다',
     loopNoReturn: '반복 안의 흐름이 반복 노드로 돌아오지 않습니다',
     missingRef: '고른 항목이 없습니다',

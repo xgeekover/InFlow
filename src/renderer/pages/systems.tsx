@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Boxes, Plug, Plus, Power, PowerOff, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Conditions } from '@/components/conditions.tsx';
-import { ConfigForm } from '@/components/config-form.tsx';
+import { ConfigForm, secretsStored } from '@/components/config-form.tsx';
 import { ConfirmRemove } from '@/components/confirm.tsx';
 import { KeyValues } from '@/components/key-values.tsx';
 import { DetailHeader, ListItem, MasterDetail } from '@/components/master-detail.tsx';
@@ -15,7 +15,7 @@ import { Select } from '@/components/ui/select.tsx';
 import { useLocale } from '@/i18n/index.tsx';
 import { call } from '@/lib/api.ts';
 import { type Defs, useDefinitions } from '@/lib/definitions.ts';
-import { useDraft } from '@/lib/draft.ts';
+import { fingerprint, useDraft } from '@/lib/draft.ts';
 import { useErrorText, useSave } from '@/lib/queries.ts';
 import { leave, toast, useStore } from '@/lib/store.ts';
 import { duration, newId } from '@/lib/utils.ts';
@@ -221,7 +221,7 @@ function ChannelForm({
   simulator: { state: string; reason: string; inUse: boolean } | undefined;
 }) {
   const { t } = useLocale();
-  const { draft, setDraft, dirty } = useDraft(saved);
+  const { draft, setDraft, dirty, latest } = useDraft(saved);
   const [tab, setTab] = useState('connection');
   const [removing, setRemoving] = useState(false);
   const save = useSave();
@@ -233,14 +233,21 @@ function ChannelForm({
   const toggle = useMutation({
     mutationFn: async () => {
       if (simulator) return call('simulator.stop', { channelId: saved.id });
-      if (dirty && draft) await save.mutateAsync({ kind: 'channels', value: draft, quiet: true });
+      await secretsStored();
+      const value = latest.current;
+      if (value && fingerprint(value) !== fingerprint(saved))
+        await save.mutateAsync({ kind: 'channels', value, quiet: true });
       return call('simulator.start', { channelId: saved.id, environmentId: environment });
     },
     onError: (e) => toast('bad', errorText(e)),
     onSettled: () => client.invalidateQueries({ queryKey: ['simulators'] }),
   });
   if (!draft || !manifest) return <Empty>{t.error.missingRef}</Empty>;
-  const set = (changes: Partial<Channel>) => setDraft({ ...draft, ...changes });
+  const set = (changes: Partial<Channel>) => setDraft((d) => ({ ...d, ...changes }));
+  const newest = async () => {
+    await secretsStored();
+    return latest.current ?? draft;
+  };
   const hasSimulator = manifest.simulator !== 'none';
   return (
     <>
@@ -269,7 +276,7 @@ function ChannelForm({
         <Button
           variant="primary"
           disabled={!dirty || !draft.name.trim()}
-          onClick={() => save.mutate({ kind: 'channels', value: draft })}
+          onClick={async () => save.mutate({ kind: 'channels', value: await newest() })}
         >
           {t.common.save}
         </Button>
@@ -294,6 +301,7 @@ function ChannelForm({
             title={t.systems.real}
             empty={t.systems.noReal}
             channel={draft}
+            newest={newest}
             binding="real"
             manifest={manifest}
             environmentId={environment}
@@ -304,6 +312,7 @@ function ChannelForm({
             title={hasSimulator ? t.systems.virtual : t.systems.virtualDb}
             empty={t.systems.noVirtual}
             channel={draft}
+            newest={newest}
             binding="virtual"
             manifest={manifest}
             environmentId={environment}
@@ -415,6 +424,7 @@ function ConfigSection({
   title,
   empty,
   channel,
+  newest,
   binding,
   manifest,
   environmentId,
@@ -424,6 +434,8 @@ function ConfigSection({
   title: string;
   empty: string;
   channel: Channel;
+  /** The channel as it is once a password that was just typed has been stored. */
+  newest: () => Promise<Channel>;
   binding: 'real' | 'virtual';
   manifest: AdapterManifest;
   environmentId: string | null;
@@ -435,7 +447,7 @@ function ConfigSection({
   const fields =
     binding === 'virtual' && manifest.simulator !== 'none' ? manifest.simulatorFields : manifest.clientFields;
   const test = useMutation({
-    mutationFn: () => call('channel.test', { channel, binding, environmentId }),
+    mutationFn: async () => call('channel.test', { channel: await newest(), binding, environmentId }),
     onError: (e) => toast('bad', errorText(e)),
   });
   if (!value)

@@ -19,6 +19,21 @@ function flatten(headers: Record<string, string | string[] | undefined>): Record
   );
 }
 
+/** An endless answer must not fill the memory. */
+async function bodyOf(stream: AsyncIterable<Buffer> & { destroy(): unknown }): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of stream) {
+    size += chunk.length;
+    if (size > MAX_BODY) {
+      stream.destroy();
+      throw new Error(`The answer is larger than ${MAX_BODY / 1024 / 1024} MB`);
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 class RestClient implements Endpoint {
   private readonly config: Config;
   private agent: Agent | null = null;
@@ -57,7 +72,7 @@ class RestClient implements Endpoint {
       dispatcher: this.agent!,
       signal,
     });
-    const bytes = Buffer.from(await response.body.arrayBuffer());
+    const bytes = await bodyOf(response.body);
     return {
       status: String(response.statusCode),
       headers: flatten(response.headers),

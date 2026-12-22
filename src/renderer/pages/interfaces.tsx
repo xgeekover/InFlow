@@ -451,6 +451,8 @@ function SchemaForm({ saved }: { saved: MessageSchema }) {
                   <td>
                     <Input
                       aria-label={i.enumValues}
+                      // Uncontrolled while typing, so a comma can be typed; a new key follows undone or moved rows.
+                      key={f.enumValues.join(',')}
                       defaultValue={f.enumValues.join(',')}
                       onBlur={(e) =>
                         setField(at, {

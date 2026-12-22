@@ -91,6 +91,17 @@ function anthropic(ai: AiSettings, apiKey: string, baseURL: string): AiProvider 
   };
 }
 
+/** Reads an answer without letting an endless one fill the memory. */
+async function limited(response: Response): Promise<string> {
+  const decoder = new TextDecoder();
+  let text = '';
+  for await (const chunk of response.body ?? []) {
+    text += decoder.decode(chunk as Uint8Array, { stream: true });
+    if (text.length > MAX_ANSWER) throw new AppError('aiFailed', 'The answer of the AI service is too long');
+  }
+  return text + decoder.decode();
+}
+
 /** The chat API that most local and company-run model servers offer. */
 function compatible(ai: AiSettings, key: string, base: string): AiProvider {
   const request = async (path: string, body: unknown, signal: AbortSignal): Promise<unknown> => {
@@ -105,8 +116,9 @@ function compatible(ai: AiSettings, key: string, base: string): AiProvider {
         redirect: 'error',
         signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT)]),
       });
-      text = await response.text();
-    } catch {
+      text = await limited(response);
+    } catch (e) {
+      if (e instanceof AppError) throw e;
       signal.throwIfAborted();
       throw new AppError('aiUnreachable', 'The AI service cannot be reached');
     }
@@ -116,7 +128,6 @@ function compatible(ai: AiSettings, key: string, base: string): AiProvider {
     if (response.status === 429) throw new AppError('aiBusy', 'The AI service is busy. Try again later');
     if (!response.ok)
       throw new AppError('aiFailed', `The AI service answered ${response.status}: ${text.slice(0, 300)}`);
-    if (text.length > MAX_ANSWER) throw new AppError('aiFailed', 'The answer of the AI service is too long');
     try {
       return JSON.parse(text);
     } catch {

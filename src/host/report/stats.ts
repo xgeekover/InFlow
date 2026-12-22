@@ -18,8 +18,9 @@ export function channelStats({ snapshot, messages }: ReportData): ChannelStats[]
   return snapshot.defs.channels.flatMap((c) => {
     const mine = messages.items.filter((m) => m.channelId === c.id);
     if (mine.length === 0) return [];
+    // The request carries the time of its answer; counting the answer too would count it twice.
     const times = mine
-      .filter((m) => m.side === 'peer' && m.durationMs > 0)
+      .filter((m) => m.side === 'peer' && m.direction === 'out' && m.durationMs > 0 && !m.error)
       .map((m) => m.durationMs)
       .sort((a, b) => a - b);
     return [

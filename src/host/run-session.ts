@@ -1,8 +1,10 @@
 import { bindingOf } from '../core/mode.ts';
 import type { AdapterManifest } from '../core/port.ts';
 import { summarizeLatency } from '../core/stats.ts';
+import { untilAborted } from '../engine/abort.ts';
 import { ChannelPort } from '../engine/channel-port.ts';
 import { Journal } from '../engine/journal.ts';
+import { Masker } from '../engine/masking.ts';
 import { ScenarioRunner } from '../engine/runner.ts';
 import type { EndpointHandle } from '../engine/types.ts';
 import type { Events, NodeProgress } from '../shared/ipc.ts';
@@ -22,7 +24,11 @@ import type { StorageClient } from './storage-client.ts';
 
 const PROGRESS_MS = 200;
 const FLUSH_MS = 250;
+/** Step details are stored per step, so a large body is cut there; the trace keeps more of it. */
+const MAX_DETAIL = 4000;
 const MAX_LATENCIES = 200_000;
+/** Message bodies kept in memory for expect and verify steps. */
+const MAX_JOURNAL_BYTES = 512 * 1024 * 1024;
 
 export interface RunSessionDeps {
   runId: string;
@@ -35,15 +41,57 @@ export interface RunSessionDeps {
   progress(event: Events['run.progress']): void;
 }
 
+const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
+
+/** What is kept of a step. Masked first and cut second, so that no part of a password is left over. */
+function storedStep(s: StepResult, masker: Masker): StepResult {
+  const cut = (value: unknown): unknown => {
+    const text = typeof value === 'string' ? value : JSON.stringify(value);
+    return text !== undefined && text.length > MAX_DETAIL ? `${text.slice(0, MAX_DETAIL)}…` : value;
+  };
+  const details = (value: unknown): unknown =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, k === 'payload' ? cut(v) : details(v)]))
+      : value;
+  return {
+    ...s,
+    correlationId: masker.text(s.correlationId),
+    message: clip(masker.text(s.message), MAX_DETAIL),
+    assertions: s.assertions.map((a) => ({
+      name: clip(masker.text(a.name), 500),
+      passed: a.passed,
+      expected: clip(masker.text(a.expected), 500),
+      actual: clip(masker.text(a.actual), 500),
+    })),
+    ...(s.data === undefined ? {} : { data: details(masker.value(s.data)) }),
+  };
+}
+
+export function maskedTrace(m: TraceMessage, masker: Masker): TraceMessage {
+  return {
+    ...m,
+    operation: masker.text(m.operation),
+    address: masker.text(m.address),
+    status: masker.text(m.status),
+    correlationId: masker.text(m.correlationId),
+    headers: masker.headers(m.headers),
+    payload: masker.value(m.payload),
+    error: masker.text(m.error),
+  };
+}
+
 /** One execution from opening connections to the stored summary. */
 export class RunSession {
   readonly runId: string;
   private readonly deps: RunSessionDeps;
   private readonly controller = new AbortController();
   private readonly journal = new Journal();
+  private readonly masker: Masker;
   private readonly ports = new Map<string, ChannelPort>();
   private readonly held = new Map<string, Promise<EndpointHandle>>();
-  private readonly nodes: Record<string, NodeProgress> = {};
+  private readonly opened = new Map<string, EndpointHandle>();
+  // Node IDs come from files and drafts, so names such as `__proto__` have to be ordinary keys.
+  private readonly nodes: Record<string, NodeProgress> = Object.create(null);
   private dirty = new Set<string>();
   private traces: TraceMessage[] = [];
   private steps: StepResult[] = [];
@@ -62,6 +110,7 @@ export class RunSession {
   constructor(deps: RunSessionDeps) {
     this.deps = deps;
     this.runId = deps.runId;
+    this.masker = new Masker(deps.pool.masker);
   }
 
   cancel() {
@@ -70,14 +119,18 @@ export class RunSession {
 
   /** Messages from any endpoint of this run. */
   onTrace(messages: TraceMessage[]) {
+    for (const m of messages) this.masker.learn(m.headers);
     for (const m of messages) {
       m.runId = this.runId;
       if (m.side === 'peer' && m.phase === 'response' && this.latencies.length < MAX_LATENCIES)
         this.latencies.push(m.durationMs);
-      this.traces.push(m);
+      // The scenario works with the real message; only the stored copy is masked.
+      this.traces.push(maskedTrace(m, this.masker));
     }
     this.summary.messages += messages.length;
     this.journal.add(messages);
+    if (this.journal.bytes > MAX_JOURNAL_BYTES)
+      this.controller.abort(new AppError('tooMuchData', 'The run received more than 512 MB of messages'));
   }
   uses(channelId: string): boolean {
     return this.ports.has(channelId);
@@ -103,6 +156,7 @@ export class RunSession {
         environment: this.deps.environment,
         defs: this.deps.defs,
         journal: this.journal,
+        since: performance.timeOrigin + performance.now(),
         port: (id) => this.port(id),
         onStep: (s) => this.onStep(s),
         signal: this.controller.signal,
@@ -125,6 +179,7 @@ export class RunSession {
       status = 'failed';
       error = `Results could not be stored: ${this.writeError.message}`;
     }
+    error = clip(this.masker.text(error), 2000);
     this.summary.firstError ||= error;
     this.summary.latency = summarizeLatency(this.latencies);
     await this.deps.storage.finishRun(this.runId, status, Date.now(), this.summary);
@@ -153,7 +208,10 @@ export class RunSession {
       held = this.deps.pool.acquire(port.channel, port.binding, side, this.deps.defs, this.deps.environment.variables);
       this.held.set(key, held);
       // A failed attempt is forgotten so that a retry can connect again.
-      held.catch(() => this.held.delete(key));
+      held.then(
+        (handle) => this.opened.set(key, handle),
+        () => this.held.delete(key),
+      );
     }
     return held;
   }
@@ -180,8 +238,9 @@ export class RunSession {
       } else if (n.kind === 'fault') used.add(n.data.channelId);
     }
     const open = async (ids: Iterable<string>, side: Side) => {
-      const results = await Promise.allSettled([...ids].map((id) => this.endpoint(id, side)));
-      this.controller.signal.throwIfAborted();
+      const { signal } = this.controller;
+      const results = await untilAborted(Promise.allSettled([...ids].map((id) => this.endpoint(id, side))), signal);
+      signal.throwIfAborted();
       const failed = results.find((r) => r.status === 'rejected');
       if (failed) throw failed.reason;
     };
@@ -198,12 +257,13 @@ export class RunSession {
     this.held.clear();
     const release = async (entries: typeof held) => {
       await Promise.all(
-        entries.map(async ([key, handle]) => {
+        entries.map(async ([key]) => {
           const [channelId, side] = key.split('|') as [string, Side];
-          const h = await handle.catch(() => null);
-          if (!h) return;
           // The endpoint may live on as a manual simulator, and faults belong to the run.
-          await h.clearFaults().catch(() => {});
+          await this.opened
+            .get(key)
+            ?.clearFaults()
+            .catch(() => {});
           await this.deps.pool.release(channelId, side);
         }),
       );
@@ -214,7 +274,8 @@ export class RunSession {
 
   // ---- results -----------------------------------------------------------------------------
 
-  private onStep(s: StepResult) {
+  private onStep(raw: StepResult) {
+    const s = raw.status === 'running' ? raw : storedStep(raw, this.masker);
     this.nodes[s.nodeId] ??= { running: 0, passed: 0, failed: 0, skipped: 0, lastMs: 0, message: '' };
     const node = this.nodes[s.nodeId]!;
     this.dirty.add(s.nodeId);

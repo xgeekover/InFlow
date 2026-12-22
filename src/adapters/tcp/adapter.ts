@@ -26,7 +26,13 @@ function write(socket: net.Socket, config: Config, body: Buffer): Promise<void> 
 class TcpClient implements Endpoint {
   private readonly config: Config;
   private readonly ctx: EndpointContext;
-  private readonly exchange = new Exchange<Buffer>();
+  private readonly exchange = new Exchange<Buffer>(async () => {
+    await this.close();
+    await this.open().catch((e) => {
+      this.ctx.lost((e as Error).message);
+      throw e;
+    });
+  });
   private socket: net.Socket | null = null;
 
   constructor(config: Config, ctx: EndpointContext) {

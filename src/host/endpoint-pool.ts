@@ -2,6 +2,7 @@ import type { AdapterManifest, Config } from '../core/port.ts';
 import { normalizeConfig } from '../core/port.ts';
 import { renderText } from '../core/template.ts';
 import type { EndpointSpec } from '../engine/endpoint-runtime.ts';
+import { Masker } from '../engine/masking.ts';
 import type { EndpointEvents, EndpointHandle } from '../engine/types.ts';
 import type { Binding, Channel, ConfigRecord, Definitions, Side, TraceMessage } from '../shared/model.ts';
 import { AppError } from '../shared/rpc.ts';
@@ -17,7 +18,10 @@ export interface PoolDeps {
 }
 
 interface Entry {
-  handle: EndpointHandle;
+  /** Missing until the settings are resolved. */
+  handle?: EndpointHandle;
+  /** Given up while it was still opening. */
+  abandoned: boolean;
   ready: Promise<void>;
   users: number;
   fingerprint: string;
@@ -29,6 +33,8 @@ interface Entry {
 export class EndpointPool {
   private readonly deps: PoolDeps;
   private readonly entries = new Map<string, Entry>();
+  /** Knows every password that was handed to an endpoint. */
+  readonly masker = new Masker();
   private readonly closing = new Map<string, Promise<void>>();
 
   constructor(deps: PoolDeps) {
@@ -50,7 +56,9 @@ export class EndpointPool {
       side === 'system' ? [defs.schemas, defs.mappings] : defs.schemas,
     ]);
     const existing = this.entries.get(key);
-    if (existing) {
+    // A crashed connection cannot come back, so the next user replaces it for everyone who holds it.
+    const crashed = existing?.state === 'crashed' ? existing.users : 0;
+    if (existing && crashed === 0) {
       if (existing.fingerprint !== fingerprint)
         throw new AppError(
           'endpointBusy',
@@ -63,15 +71,16 @@ export class EndpointPool {
         existing.users--;
         throw e;
       }
-      return existing.handle;
+      return existing.handle!;
     }
     // Reserved before the first await, so two callers cannot open the same port.
-    const entry = { users: 1, fingerprint, state: 'opening', reason: '' } as Entry;
+    const entry = { users: crashed + 1, fingerprint, state: 'opening', reason: '', abandoned: false } as Entry;
     this.entries.set(key, entry);
     entry.ready = (async () => {
       // The port is free only after the previous endpoint has finished closing.
       await this.closing.get(key);
       const spec = await this.spec(channel, binding, side, defs, variables);
+      if (entry.abandoned) throw new Error('The connection is closed');
       entry.handle = this.deps.create(spec, {
         trace: (messages) => this.deps.onTrace(messages),
         state: (state, reason) => {
@@ -85,10 +94,10 @@ export class EndpointPool {
     try {
       await entry.ready;
     } catch (e) {
-      this.entries.delete(key);
+      if (this.entries.get(key) === entry) this.entries.delete(key);
       throw new AppError('connectFailed', `${channel.name}: ${(e as Error).message}`);
     }
-    return entry.handle;
+    return entry.handle!;
   }
 
   async release(channelId: string, side: Side): Promise<void> {
@@ -98,7 +107,9 @@ export class EndpointPool {
     entry.users--;
     if (entry.users > 0) return;
     this.entries.delete(key);
-    const closed = entry.handle.close().catch(() => {});
+    entry.abandoned = true;
+    // Closing while it still opens ends the Worker, so a slow connect cannot hold up a cancelled run.
+    const closed = (entry.handle?.close() ?? Promise.resolve()).catch(() => {});
     this.closing.set(key, closed);
     await closed;
     if (this.closing.get(key) === closed) this.closing.delete(key);
@@ -160,6 +171,11 @@ export class EndpointPool {
       if (v !== null && typeof v === 'object') config[k] = values[v.$secret] ?? null;
       else config[k] = typeof v === 'string' ? renderText(v, { env: variables }) : v;
     }
-    return { config, secrets: Object.values(values) };
+    const secrets = Object.values(values);
+    this.masker.add(
+      secrets,
+      [config.username, config.user].filter((u) => typeof u === 'string'),
+    );
+    return { config, secrets };
   }
 }

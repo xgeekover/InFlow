@@ -57,8 +57,11 @@ export class FaultPipeline {
   }
 }
 
+/** Marks the extra copies of a duplicated message, so a check still counts it as sent once. */
+export const COPY = 'copy';
+
 /** Changes a decoded payload. `truncate` and `garble` turn it into broken text on purpose. */
-export function corruptPayload(payload: unknown, specs: FaultSpec[]): unknown {
+export function corruptPayload(payload: unknown, specs: FaultSpec[], hex = false): unknown {
   let current = payload;
   for (const spec of specs) {
     if (spec.corruptMode === 'field') {
@@ -70,6 +73,18 @@ export function corruptPayload(payload: unknown, specs: FaultSpec[]): unknown {
       continue;
     }
     const text = typeof current === 'string' ? current : (JSON.stringify(current) ?? '');
+    if (hex) {
+      // Hex text has to stay valid hex, or it could not be sent at all.
+      const digits = text.replace(/\s+/g, '');
+      const half = Math.floor(digits.length / 4) * 2;
+      current =
+        spec.corruptMode === 'truncate'
+          ? digits.slice(0, half)
+          : digits.replace(/../g, (byte, i: number) =>
+              i % 6 === 0 ? (Number.parseInt(byte, 16) ^ 0xff).toString(16).padStart(2, '0').toUpperCase() : byte,
+            );
+      continue;
+    }
     current =
       spec.corruptMode === 'truncate'
         ? text.slice(0, Math.floor(text.length / 2))

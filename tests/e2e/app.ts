@@ -10,10 +10,9 @@ export async function launch(dataDir: string): Promise<{ app: ElectronApplicatio
   const args = [root, `--data-dir=${dataDir}`];
   // Containers and CI have no user namespaces for Chromium's sandbox.
   if (process.platform === 'linux') args.unshift('--no-sandbox');
-  const packaged = process.env.WB_EXECUTABLE;
   const app = await electron.launch({
-    executablePath: packaged ?? (createRequire(import.meta.url)('electron') as unknown as string),
-    args: packaged ? args.filter((a) => a !== root) : args,
+    executablePath: createRequire(import.meta.url)('electron') as unknown as string,
+    args,
   });
   const page = await app.firstWindow();
   const problems: string[] = [];

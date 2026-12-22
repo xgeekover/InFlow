@@ -1,13 +1,23 @@
 import type { MessageCodec } from '../core/codec.ts';
 import { createCodec } from '../core/codec.ts';
 import { evaluateGroup } from '../core/condition.ts';
-import { corruptPayload, type FaultDecision, FaultPipeline } from '../core/fault.ts';
+import { COPY, corruptPayload, type FaultDecision, FaultPipeline } from '../core/fault.ts';
 import { globMatch } from '../core/glob.ts';
 import { applyMapping } from '../core/mapping.ts';
 import { getPath, setPath } from '../core/path.ts';
-import type { Config, Endpoint, Inbound, Operation, OperationResult, ProtocolAdapter } from '../core/port.ts';
+import {
+  type Config,
+  carriesHeaders,
+  type Endpoint,
+  type Inbound,
+  type Operation,
+  type OperationResult,
+  type ProtocolAdapter,
+} from '../core/port.ts';
 import { renderPayload, renderRecord, renderText, type Scope, toText } from '../core/template.ts';
 import type { Channel, FaultSpec, Mapping, MessageSchema, RuleAction, Side, TraceMessage } from '../shared/model.ts';
+import { untilAborted } from './abort.ts';
+import { LOST } from './journal.ts';
 import { Masker } from './masking.ts';
 import {
   type EndpointEvents,
@@ -34,8 +44,11 @@ const now = () => performance.timeOrigin + performance.now();
 const EMPTY = new Uint8Array();
 const RECONNECT_MIN = 200;
 const RECONNECT_MAX = 5000;
+/** A driver that never finishes connecting is given up after its own time limit and this much more. */
+const OPEN_GRACE = 25_000;
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
   if (ms <= 0) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(done, ms);
@@ -51,15 +64,17 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** A time limit holds even when a driver ignores the signal it was given. */
-function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    if (signal.aborted) onAbort();
-    signal.addEventListener('abort', onAbort, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
-  });
-}
+const NO_ACTION: RuleAction = {
+  type: 'send',
+  operation: '',
+  address: '',
+  payload: '',
+  status: '',
+  headers: {},
+  mappingId: null,
+  delayMs: 0,
+  stateKey: '',
+};
 
 function sizeOf(payload: unknown): number {
   if (payload === undefined || payload === null) return 0;
@@ -84,6 +99,8 @@ export class EndpointRuntime implements EndpointHandle {
   private wanted = false;
   private timers = new Set<NodeJS.Timeout>();
   private reconnecting: Promise<void> | null = null;
+  /** Ends the down time of an injected disconnect early. */
+  private downtime: AbortController | null = null;
 
   constructor(spec: EndpointSpec, adapter: ProtocolAdapter, events: EndpointEvents) {
     this.spec = spec;
@@ -91,7 +108,7 @@ export class EndpointRuntime implements EndpointHandle {
     this.adapter = adapter;
     this.events = events;
     this.codec = adapter.manifest.payload === 'bytes' ? createCodec(spec.channel.codec, spec.schemas) : null;
-    this.masker = new Masker(spec.secrets);
+    this.masker = new Masker().add(spec.secrets);
     this.state = { ...spec.channel.behavior.initialState };
   }
 
@@ -133,7 +150,16 @@ export class EndpointRuntime implements EndpointHandle {
     } else current = adapter.createClient(spec.config, ctx);
     this.endpoint = current;
     try {
-      await current.open();
+      const limit = Number(spec.config.connectTimeoutMs ?? 5000) + OPEN_GRACE;
+      const opening = current.open();
+      opening.catch(() => {});
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        opening,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Connect timed out')), limit);
+        }),
+      ]).finally(() => clearTimeout(timer));
     } catch (e) {
       this.endpoint = null;
       await current.close().catch(() => {});
@@ -146,6 +172,7 @@ export class EndpointRuntime implements EndpointHandle {
     this.wanted = false;
     for (const t of this.timers) clearInterval(t);
     this.timers.clear();
+    this.downtime?.abort();
     const endpoint = this.endpoint;
     this.endpoint = null;
     await endpoint?.close();
@@ -158,9 +185,12 @@ export class EndpointRuntime implements EndpointHandle {
     this.reconnecting = (async () => {
       const endpoint = this.endpoint;
       this.endpoint = null;
+      const downtime = new AbortController();
+      this.downtime = downtime;
       this.setState('down', reason);
       await endpoint?.close().catch(() => {});
-      await sleep(downMs);
+      await sleep(downMs, downtime.signal).catch(() => {});
+      this.downtime = null;
       let wait = RECONNECT_MIN;
       while (this.wanted) {
         try {
@@ -185,6 +215,7 @@ export class EndpointRuntime implements EndpointHandle {
   }
   async clearFaults(): Promise<void> {
     this.faults.clear();
+    this.downtime?.abort();
   }
 
   // ---- outbound ----------------------------------------------------------------------------
@@ -194,13 +225,20 @@ export class EndpointRuntime implements EndpointHandle {
     return result;
   }
 
-  private async send(request: ExecuteRequest, params: Config, signal: AbortSignal, replyTo?: unknown) {
+  /** `automatic` sends come from a rule or generator: when one fails, no step reports or repeats it. */
+  private async send(
+    request: ExecuteRequest,
+    params: Config,
+    signal: AbortSignal,
+    automatic = false,
+    replyTo?: unknown,
+  ) {
     const { manifest } = this.adapter;
     const decision = this.faults.decide('out');
     const headers = { ...request.headers };
     let payload = request.payload;
     const { source, key } = this.spec.channel.correlation;
-    if (request.correlationId && source === 'header' && manifest.headers && headers[key] === undefined)
+    if (request.correlationId && source === 'header' && this.headers && headers[key] === undefined)
       headers[key] = request.correlationId;
     if (
       request.correlationId &&
@@ -213,13 +251,16 @@ export class EndpointRuntime implements EndpointHandle {
       payload = structuredClone(payload);
       setPath(payload as Record<string, unknown>, key, request.correlationId);
     }
-    if (decision.corrupt.length > 0) payload = corruptPayload(payload, decision.corrupt);
+    const correlationId = request.correlationId || this.correlationOf(headers, payload);
+    if (decision.corrupt.length > 0) payload = corruptPayload(payload, decision.corrupt, this.hex);
+    // An injected delay stands for a slow network, so it is part of the measured time.
+    const begun = now();
     if (decision.delayMs > 0) await sleep(decision.delayMs, signal);
 
     const base = {
       operation: request.operation,
       address: request.address,
-      correlationId: request.correlationId,
+      correlationId,
       headers,
       payload,
     };
@@ -250,12 +291,14 @@ export class EndpointRuntime implements EndpointHandle {
       };
     }
 
+    const failed = automatic ? LOST : '';
     let result!: ExecuteResult;
     for (let copy = 0; copy < decision.copies; copy++) {
       const endpoint = this.endpoint;
-      const started = now();
+      const started = copy === 0 ? begun : now();
+      const faults = copy === 0 ? decision.applied : [...decision.applied, COPY];
       if (!endpoint) {
-        this.trace({ ...base, direction: 'out', ts: started, faults: decision.applied, error: 'not connected' });
+        this.trace({ ...base, direction: 'out', ts: started, faults, status: failed, error: 'not connected' });
         throw new Error('Endpoint is disconnected');
       }
       const op: Operation = {
@@ -266,33 +309,48 @@ export class EndpointRuntime implements EndpointHandle {
         payload: this.codec ? this.codec.encode(payload) : payload,
         ...(replyTo === undefined ? {} : { replyTo }),
       };
-      const out = this.trace({ ...base, direction: 'out', ts: started, faults: decision.applied }, false);
+      const out = this.trace({ ...base, direction: 'out', ts: started, faults }, false);
+      let answered = false;
       try {
         const raw = await untilAborted(endpoint.execute(op, signal), signal);
+        // An answer that comes back as a return value is the inbound message of this exchange.
+        const back = manifest.reply === 'return' && this.side === 'peer' ? this.faults.decide('in') : null;
+        if (back && back.delayMs > 0) await sleep(back.delayMs, signal);
         const durationMs = now() - started;
         out.durationMs = durationMs;
         out.status = raw.status;
         this.flushTrace(out);
-        const body = this.decode(raw.payload);
-        if (raw.payload !== undefined)
+        let body = this.decode(raw.payload);
+        if (back && back.corrupt.length > 0) body = corruptPayload(body, back.corrupt, this.hex);
+        const status = back?.error ?? raw.status;
+        const lost = back !== null && (back.drop || back.disconnectMs !== null);
+        if (raw.payload !== undefined || (back && back.applied.length > 0))
           this.trace({
             ...base,
             direction: 'in',
             phase: 'response',
             headers: raw.headers,
             payload: body,
-            status: raw.status,
+            status: lost ? 'dropped' : status,
             durationMs,
+            faults: back?.applied ?? [],
           });
+        if (back?.disconnectMs != null) this.reconnect('fault: disconnect', back.disconnectMs);
+        if (lost) {
+          answered = true;
+          throw new Error('No response: the answer was dropped by a fault');
+        }
         result = {
-          status: raw.status,
+          status,
           headers: raw.headers,
           payload: body ?? null,
-          failed: raw.failed ?? false,
+          failed: back?.error != null || (raw.failed ?? false),
           durationMs,
         };
       } catch (e) {
+        if (answered) throw e;
         out.durationMs = now() - started;
+        out.status = failed;
         out.error = this.masker.text((e as Error)?.message || String(e));
         this.flushTrace(out);
         throw new Error(out.error);
@@ -318,12 +376,34 @@ export class EndpointRuntime implements EndpointHandle {
     return '';
   }
 
+  /**
+   * Adapters call this from event handlers and do not wait for it, so an error that escaped would
+   * end the Worker. A message that cannot be handled is shown in the trace instead.
+   */
   private async receive(message: Inbound): Promise<OperationResult | undefined> {
+    try {
+      return await this.accept(message);
+    } catch (e) {
+      const text = this.masker.text((e as Error)?.message || String(e));
+      this.trace({
+        operation: message.operation,
+        address: message.address,
+        correlationId: '',
+        headers: {},
+        payload: null,
+        direction: 'in',
+        error: `Rule failed: ${text}`,
+      });
+      return { status: '500', headers: {}, payload: this.encodeReply(this.failure({ error: `Rule failed: ${text}` })) };
+    }
+  }
+
+  private async accept(message: Inbound): Promise<OperationResult | undefined> {
     const decision = this.faults.decide('in');
     if (decision.delayMs > 0) await sleep(decision.delayMs);
     let payload = this.decode(message.payload);
     const correlationId = this.correlationOf(message.headers, payload);
-    if (decision.corrupt.length > 0) payload = corruptPayload(payload, decision.corrupt);
+    if (decision.corrupt.length > 0) payload = corruptPayload(payload, decision.corrupt, this.hex);
     const base = {
       operation: message.operation,
       address: message.address,
@@ -340,16 +420,37 @@ export class EndpointRuntime implements EndpointHandle {
       this.trace({ ...base, direction: 'in', status: 'dropped', faults: decision.applied });
       return undefined;
     }
+    // A second delivery is what a receiver has to cope with, so every copy counts as received.
     for (let i = 0; i < decision.copies; i++) this.trace({ ...base, direction: 'in', faults: decision.applied });
     if (this.side !== 'system') return undefined;
     if (decision.error !== null) {
-      const reply = { status: decision.error, headers: {}, payload: this.encodeReply({ error: 'fault injected' }) };
-      this.traceReply(message, correlationId, reply.status, {}, { error: 'fault injected' }, decision);
-      return reply;
+      const body = { error: 'fault injected', status: decision.error };
+      if (this.adapter.manifest.reply === 'return') {
+        this.traceReply(message, correlationId, decision.error, {}, body, decision);
+        return { status: decision.error, headers: {}, payload: this.encodeReply(this.failure(body)) };
+      }
+      // Without a status the failure is an ordinary answer, and a shared medium has nobody to answer to.
+      if (message.replyTo !== undefined)
+        await this.runSend({ ...NO_ACTION, type: 'reply' }, {}, message, correlationId, this.failure(body));
+      return undefined;
     }
     return this.applyRules(message, payload, correlationId);
   }
 
+  private get hex(): boolean {
+    return this.codec !== null && this.spec.channel.codec.format === 'hex';
+  }
+  private get headers(): boolean {
+    return carriesHeaders(this.adapter.manifest, this.spec.config);
+  }
+  /** A failure as text that every format and character set of a channel can carry. */
+  private failure(body: Record<string, string>): string {
+    const ascii = JSON.stringify(body).replace(
+      /[^ -~]/g,
+      (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    );
+    return this.hex ? Buffer.from(ascii).toString('hex') : ascii;
+  }
   private encodeReply(payload: unknown): unknown {
     return this.codec ? this.codec.encode(payload) : payload;
   }
@@ -402,10 +503,11 @@ export class EndpointRuntime implements EndpointHandle {
       correlationId,
     });
     const rule = this.spec.channel.behavior.rules.find(
-      (r) => r.enabled && globMatch(r.address, message.address) && evaluateGroup(r.when, scope),
+      (r) => r.enabled && globMatch(r.address, message.address) && evaluateGroup(r.when, scope, 'empty'),
     );
     if (!rule) return { status: '', headers: {} };
-    let answer: OperationResult = { status: '', headers: {} };
+    // A rule that only sends something else still accepts the request.
+    let answer: OperationResult = { status: '200', headers: {} };
     const later: RuleAction[] = [];
     for (const action of rule.actions) {
       if (action.type === 'setState') {
@@ -415,7 +517,7 @@ export class EndpointRuntime implements EndpointHandle {
         await sleep(action.delayMs);
         const decision = this.faults.decide('out');
         if (decision.delayMs > 0) await sleep(decision.delayMs);
-        const body = corruptPayload(this.renderAction(action, scope), decision.corrupt);
+        const body = corruptPayload(this.renderAction(action, scope), decision.corrupt, this.hex);
         const status = decision.error ?? (renderText(action.status, scope) || '200');
         const headers = renderRecord(action.headers, scope);
         this.traceReply(message, correlationId, decision.drop ? 'dropped' : status, headers, body, decision);
@@ -428,7 +530,7 @@ export class EndpointRuntime implements EndpointHandle {
     return answer;
   }
 
-  private async runSend(action: RuleAction, scope: Scope, message: Inbound, correlationId: string) {
+  private async runSend(action: RuleAction, scope: Scope, message: Inbound, correlationId: string, body?: string) {
     try {
       await sleep(action.delayMs);
       await this.send(
@@ -437,12 +539,13 @@ export class EndpointRuntime implements EndpointHandle {
           address: renderText(action.address, scope),
           params: {},
           headers: renderRecord(action.headers, scope),
-          payload: this.renderAction(action, scope),
+          payload: body ?? this.renderAction(action, scope),
           correlationId,
           timeoutMs: 30_000,
         },
         {},
         AbortSignal.timeout(30_000),
+        true,
         action.type === 'reply' ? message.replyTo : undefined,
       );
     } catch (e) {
@@ -467,15 +570,10 @@ export class EndpointRuntime implements EndpointHandle {
         if (busy || !this.endpoint) return;
         busy = true;
         const action: RuleAction = {
-          type: 'send',
+          ...NO_ACTION,
           operation: g.operation,
           address: g.address,
           payload: g.payload,
-          status: '',
-          headers: {},
-          mappingId: null,
-          delayMs: 0,
-          stateKey: '',
         };
         await this.runSend(action, this.scope(), { operation: '', address: '', headers: {}, payload: null }, '');
         busy = false;
@@ -512,9 +610,7 @@ export class EndpointRuntime implements EndpointHandle {
   }
 
   private flushTrace(m: TraceMessage) {
-    m.address = this.masker.text(m.address);
-    m.headers = this.masker.headers(m.headers);
-    m.payload = this.masker.value(m.payload) ?? null;
+    m.payload ??= null;
     m.error = this.masker.text(m.error);
     this.events.trace([m]);
   }

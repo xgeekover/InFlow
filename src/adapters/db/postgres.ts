@@ -33,6 +33,11 @@ class PostgresDriver implements Driver {
     { maxRows, signal }: { maxRows: number; signal: AbortSignal },
   ) {
     const client = await this.pool.connect();
+    // The limit may have passed while waiting for a free connection.
+    if (signal.aborted) {
+      client.release();
+      throw signal.reason;
+    }
     let broken = false;
     const cancel = () => {
       broken = true;
@@ -40,13 +45,20 @@ class PostgresDriver implements Driver {
     };
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      const r = await client.query(sql, positional(binds));
-      const rows = (r.rows ?? []) as Record<string, unknown>[];
-      return {
-        rows: rows.slice(0, maxRows),
-        rowCount: r.rowCount ?? 0,
-        truncated: maxRows > 0 && rows.length > maxRows,
-      };
+      const rows: Record<string, unknown>[] = [];
+      let seen = 0;
+      // Rows are counted as they arrive and only the wanted ones are kept, however large the table is.
+      const query = new pg.Query({ text: sql, values: positional(binds) });
+      query.on('row', (row) => {
+        seen++;
+        if (rows.length < maxRows) rows.push(row);
+      });
+      const rowCount = await new Promise<number>((resolve, reject) => {
+        query.on('end', (r) => resolve(r?.rowCount ?? seen));
+        query.on('error', reject);
+        client.query(query);
+      });
+      return { rows, rowCount, truncated: maxRows > 0 && seen > maxRows };
     } catch (e) {
       throw broken ? signal.reason : e;
     } finally {
