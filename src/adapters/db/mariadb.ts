@@ -41,9 +41,16 @@ class MariadbDriver implements Driver {
       throw signal.reason;
     }
     let broken = false;
+    let giveUp: (e: unknown) => void = () => {};
     const cancel = () => {
       broken = true;
       connection.destroy();
+      giveUp(signal.reason);
+    };
+    const lost = (e?: Error) => {
+      broken = true;
+      connection.destroy();
+      giveUp(e ?? new Error('Connection lost'));
     };
     signal.addEventListener('abort', cancel, { once: true });
     try {
@@ -56,6 +63,7 @@ class MariadbDriver implements Driver {
       let affected = 0;
       // Rows are counted as they arrive and only the wanted ones are kept, however large the table is.
       await new Promise<void>((resolve, reject) => {
+        giveUp = reject;
         query.on('result', (row: unknown) => {
           if (row !== null && typeof row === 'object' && 'affectedRows' in row && 'warningStatus' in row) {
             affected = Number(row.affectedRows);
@@ -66,10 +74,16 @@ class MariadbDriver implements Driver {
         });
         query.on('error', reject);
         query.on('end', () => resolve());
+        // A lost connection is reported here and not on the query.
+        raw.once('error', lost);
+        raw.once('end', lost);
+      }).finally(() => {
+        raw.removeListener('error', lost);
+        raw.removeListener('end', lost);
       });
       return { rows, rowCount: seen || affected, truncated: maxRows > 0 && seen > maxRows };
     } catch (e) {
-      throw broken ? signal.reason : e;
+      throw signal.aborted ? signal.reason : e;
     } finally {
       signal.removeEventListener('abort', cancel);
       if (!broken) connection.release();

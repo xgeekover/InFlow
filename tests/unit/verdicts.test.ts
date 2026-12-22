@@ -5,6 +5,7 @@ import { corruptPayload } from '../../src/core/fault.ts';
 import { validateGraph, validateScenario } from '../../src/core/graph.ts';
 import { matchesPattern } from '../../src/core/regex.ts';
 import { decodeWithSchema, validateMessage } from '../../src/core/schema.ts';
+import { analysisInput } from '../../src/host/ai/assistant.ts';
 import { Condition, type Definitions, FaultSpec, MessageSchema } from '../../src/shared/model.ts';
 import { behavior, bench, rule } from '../helpers/bench.ts';
 import { drumNetwork, pigeonPost } from '../helpers/fake-protocol.ts';
@@ -33,6 +34,13 @@ describe('conditions', () => {
     expect(r).toMatchObject({ passed: false });
     expect(r!.expected).toContain('unknown: b');
   });
+  it('fails a check of something that is not there, and treats null as a value', () => {
+    expect(check('payload.reslt', 'ne', 'ERROR', { payload: { result: 'ERROR' } })).toBe(false);
+    expect(check('payload.x', 'notContains', 'E', { payload: {} })).toBe(false);
+    expect(check('payload.x', 'notExists', '', { payload: {} })).toBe(true);
+    expect(check('a', 'contains', '{{n}}', { a: 'text', n: null })).toBe(false);
+    expect(check('a', 'eq', '{{n}}', { a: null, n: null })).toBe(true);
+  });
   it('compares codes as text and dates as dates', () => {
     expect(check('a', 'gt', 'B-01', { a: 'A-05' })).toBe(false);
     expect(check('a', 'lt', '2026-01-10', { a: '2026-01-09T23:00:00Z' })).toBe(true);
@@ -41,6 +49,7 @@ describe('conditions', () => {
     const t0 = performance.now();
     expect(() => matchesPattern('^(a+)+$', `${'a'.repeat(40)}!`)).toThrow(/too long/);
     expect(() => matchesPattern('^(a|aa)+$', `${'a'.repeat(60)}!`)).toThrow(/too long/);
+    expect(() => matchesPattern(`^(${'a?'.repeat(40)})b$`, 'a'.repeat(40))).toThrow(/too long/);
     expect(performance.now() - t0).toBeLessThan(1500);
     expect(matchesPattern('^WO-\\d{4}$', 'WO-1234')).toBe(true);
     expect(matchesPattern('^(A|B)\\d+$', 'C1')).toBe(false);
@@ -59,7 +68,7 @@ describe('messages', () => {
   });
   it('notices a fixed-length message that is too short or too long', () => {
     expect(validateMessage(fixed, decodeWithSchema(fixed, 'AB  0012'))).toEqual([]);
-    expect(validateMessage(fixed, decodeWithSchema(fixed, 'AB  00'))).toEqual(['qty: required']);
+    expect(validateMessage(fixed, decodeWithSchema(fixed, 'AB  00'))[0]).toContain('in the middle');
     expect(validateMessage(fixed, decodeWithSchema(fixed, 'AB'))).toEqual(['qty: required']);
     expect(validateMessage(fixed, decodeWithSchema(fixed, 'AB  0012XYZ'))[0]).toContain('XYZ');
     expect(validateMessage(fixed, 'not decoded')[0]).toContain('not structured');
@@ -68,6 +77,17 @@ describe('messages', () => {
     const csv = MessageSchema.parse({ ...fixed, format: 'delimited', delimiter: '|' });
     expect(validateMessage(csv, decodeWithSchema(csv, 'A|1'))).toEqual([]);
     expect(validateMessage(csv, decodeWithSchema(csv, 'A|1|2'))[0]).toContain('2');
+    expect(validateMessage(csv, decodeWithSchema(csv, 'A|1|'))).toEqual([]);
+  });
+  it('does not pass a rule for the elements of a list that is not there', () => {
+    const list = MessageSchema.parse({
+      id: 'l',
+      name: 'l',
+      format: 'json',
+      fields: [{ path: 'items[].qty', type: 'integer', required: true }],
+    });
+    expect(validateMessage(list, { items: [{ qty: 1 }] })).toEqual([]);
+    for (const wrong of [{}, { items: 'x' }]) expect(validateMessage(list, wrong)).toHaveLength(1);
   });
   it('writes every Korean syllable, and refuses what a character set cannot hold', () => {
     const codec = (encoding: 'euc-kr' | 'latin1') => createCodec({ format: 'text', schemaId: null, encoding }, []);
@@ -111,6 +131,23 @@ describe('graphs', () => {
       ['s>f', 'f>g', 'f>c', 'g>a', 'g>b', 'a>j', 'b>j', 'c>j', 'j>e'],
     );
     expect(codes(g)).toContain('error:sharedJoin');
+    // Only one side of a condition runs, so its forks may meet at the same join.
+    const either = graph(
+      {
+        s: ['start'],
+        c: ['condition'],
+        f: ['fork'],
+        g: ['fork'],
+        a: ['set'],
+        b: ['set'],
+        x: ['set'],
+        y: ['set'],
+        j: ['join'],
+        e: ['end'],
+      },
+      ['s>c', 'c:true>f', 'c:false>g', 'f>a', 'f>b', 'g>x', 'g>y', 'a>j', 'b>j', 'x>j', 'y>j', 'j>e'],
+    );
+    expect(codes(either)).toEqual([]);
   });
   it('refuses variable names that a check would never see', () => {
     const s = scenario(chain({ a: ['set', { values: { status: 'x' } }] }), { variables: { count: '1' } });
@@ -149,6 +186,37 @@ describe('runs', () => {
     expect(endless.status).toBe('failed');
     expect(endless.of('b')).toHaveLength(5);
     expect((await run([], make({ items: [{ left: 'loop.index', op: 'lt', right: '5' }] }))).status).toBe('passed');
+  });
+  it('stops when a decision compares with a value that does not exist', async () => {
+    const r = await run(
+      [],
+      scenario(
+        graph(
+          {
+            s: ['start'],
+            l: ['loop', { kind: 'while', when: { items: [{ left: 'go', op: 'ne', right: '{{env.TYPO}}' }] } }],
+            b: ['set'],
+            e: ['end'],
+          },
+          ['s>l', 'l:body>b', 'b>l', 'l:done>e'],
+        ),
+        { variables: { go: '1' } },
+      ),
+    );
+    expect(r.status).toBe('failed');
+    expect(r.error).toContain('env.TYPO');
+  });
+  it('lets a simulator rule look at state that was never set', async () => {
+    const dedupe = {
+      ...pigeon,
+      ...behavior(
+        rule('', [{ type: 'reply', payload: '{"first":true}' }], {
+          when: { items: [{ left: 'request.payload.n', op: 'ne', right: '{{state.last}}' }] },
+        }),
+      ),
+    };
+    const s = scenario(chain({ a: ['action', { channelId: 'mes', operation: 'call', payload: '{"n":1}' }] }));
+    expect((await run([dedupe], s)).status).toBe('passed');
   });
   it('can be cancelled in the middle of steps that never wait', async () => {
     const t0 = performance.now();
@@ -237,6 +305,17 @@ describe('runs', () => {
         scenario(chain({ a: send, v: verify({ fromKey: 'payload.orderNo', toKey: 'orderNo' }) })),
       );
       expect(good).toMatchObject({ status: 'passed', error: '' });
+    });
+    it('sees a message that the simulator sent and that was lost', async () => {
+      const emit: ['action', Record<string, unknown>] = [
+        'action',
+        { channelId: 'bus', operation: 'push', actor: 'system', address: 'r', payload: '{"orderNo":"B1"}' },
+      ];
+      const check = verify({ fromSide: 'emitted', toSide: 'emitted' });
+      expect((await run([drum], scenario(chain({ a: emit, v: check })))).status).toBe('passed');
+      const r = await run([drum], scenario(chain({ f: fault('drop'), a: emit, v: check })));
+      expect(r.status).toBe('failed');
+      expect(r.of('v').at(-1)!.data).toMatchObject({ sent: 1, received: 0 });
     });
     it('counts an injected second copy as a duplicate', async () => {
       const spec = { kind: 'duplicate', direction: 'out', copies: 1 };
@@ -344,5 +423,83 @@ describe('runs', () => {
     const everything = JSON.stringify([r.steps, r.summary, r.traces, r.error]);
     expect(everything).not.toContain('secret-abc');
     expect(everything).not.toContain('sid=1');
+  });
+  it('gives later steps the real answer and hides sessions wherever they are used', async () => {
+    const login = {
+      ...pigeon,
+      virtualConfig: { username: 'joe', pw: { $secret: 'abc' } },
+      ...behavior(
+        rule('login', [
+          {
+            type: 'reply',
+            headers: { 'set-cookie': 'SID=abcdef123456; Path=/' },
+            payload: `{"user":"secret-abc-user","basic":"${Buffer.from('joe:secret-abc').toString('base64')}"}`,
+          },
+        ]),
+        rule('', [{ type: 'reply', payload: '{"same":"{{request.payload.user}}"}' }]),
+      ),
+    };
+    const r = await run(
+      [login],
+      scenario(
+        chain({
+          a: [
+            'action',
+            {
+              channelId: 'mes',
+              operation: 'call',
+              address: 'login',
+              saveAs: 'login',
+              assertions: [{ left: 'headers.set-cookie', op: 'contains', right: 'SID=' }],
+            },
+          ],
+          b: [
+            'action',
+            {
+              channelId: 'mes',
+              operation: 'call',
+              payload: '{"user":"{{login.payload.user}}","cookie":"{{login.headers.set-cookie}}"}',
+              assertions: [{ left: 'payload.same', op: 'eq', right: '{{login.payload.user}}' }],
+            },
+          ],
+          c: ['assert', { assertions: [{ left: 'login.headers.set-cookie', op: 'eq', right: 'x' }] }],
+        }),
+      ),
+    );
+    expect(r.of('b').at(-1)).toMatchObject({ status: 'passed' });
+    const everything = JSON.stringify([r.steps, r.summary, r.traces, r.error]);
+    for (const hidden of ['secret-abc', 'abcdef123456', Buffer.from('joe:secret-abc').toString('base64').slice(0, 18)])
+      expect(everything).not.toContain(hidden);
+  });
+});
+
+describe('AI requests', () => {
+  it('hold no text of an error that could quote a message, unless the user allows it', () => {
+    const step = (message: string) => ({
+      nodeId: 'a',
+      label: 'a',
+      kind: 'action',
+      iteration: '',
+      message,
+      assertions: [],
+    });
+    const input = (send: boolean) =>
+      JSON.stringify(
+        analysisInput(send, {
+          run: { scenarioName: 's', mode: 'real', status: 'failed', summary: null },
+          snapshot: { scenario: scenario(chain({ a: ['set'] })), defs, environment: {} },
+          failed: [
+            step('Unexpected token ], ..."LOT-A1","LOT-B2",]" is not valid JSON'),
+            step('The duplicate key value is (LOT-A1, 900101).'),
+            step("ORA-00001: Duplicate entry 'LOT-A1'"),
+            step('No answer within 500 ms'),
+          ],
+          problems: [],
+        } as never),
+      );
+    expect(input(false)).not.toContain('LOT-');
+    expect(input(false)).toContain('ORA-00001');
+    expect(input(false)).toContain('No answer within 500 ms');
+    expect(input(true)).toContain('LOT-A1');
   });
 });

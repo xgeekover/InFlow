@@ -464,7 +464,7 @@ export class ScenarioRunner {
     }
     return {
       assertions,
-      message: `${found.length} · ${first!.address}`,
+      message: `${found.length} · ${first!.address}${data.matchCorrelation && !port.correlates ? ' · any correlation ID' : ''}`,
       data: { address: first!.address, payload: preview(first!.payload) },
     };
   }
@@ -474,6 +474,7 @@ export class ScenarioRunner {
   private async verify(node: NodeOf<'verify'>): Promise<Outcome> {
     const { data } = node;
     const collect = (
+      end: 'from' | 'to',
       channelId: string,
       side: 'received' | 'emitted' | 'sent',
       address: string,
@@ -481,15 +482,15 @@ export class ScenarioRunner {
     ): IntegrityItem[] => {
       const port = this.deps.port(channelId);
       return this.deps.journal
-        .entries({ channelId, ...port.observation(side) })
+        .entries({ channelId, ...(end === 'from' ? port.origin(side) : port.observation(side)) })
         .filter((e) => globMatch(address, e.message.address))
         .map((e) => ({ key: keyOf(e.message, key), ts: e.message.ts }))
         .sort((a, b) => a.ts - b.ts);
     };
     const compare = () =>
       checkIntegrity(
-        collect(data.fromChannelId, data.fromSide, data.fromAddress, data.fromKey),
-        collect(data.toChannelId, data.toSide, data.toAddress, data.toKey),
+        collect('from', data.fromChannelId, data.fromSide, data.fromAddress, data.fromKey),
+        collect('to', data.toChannelId, data.toSide, data.toAddress, data.toKey),
       );
     // Comparing is O(n), so it runs a few times a second rather than on every batch.
     const deadline = performance.now() + data.timeoutMs;

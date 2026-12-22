@@ -238,6 +238,7 @@ const en: Locale = {
     forkNoJoin: 'The parallel branches never join',
     forkSplitJoin: 'The parallel branches go to different joins',
     sharedJoin: 'Two parallel splits use this join. Give each its own',
+    noCorrelation: 'This channel carries no correlation ID, so messages of other flows count too',
     reservedName: 'This variable name is used by the app. Choose another',
     strayJoin: 'A join without a parallel start',
     loopNoReturn: 'The loop body does not come back to the loop',

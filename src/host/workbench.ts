@@ -20,7 +20,7 @@ import { analyzeRun, draftScenario } from './ai/assistant.ts';
 import { createProvider } from './ai/provider.ts';
 import { EndpointPool } from './endpoint-pool.ts';
 import { writeReport } from './report/writer.ts';
-import { RunSession } from './run-session.ts';
+import { maskedTrace, RunSession } from './run-session.ts';
 import { SAMPLE } from './sample.ts';
 import type { StorageClient } from './storage-client.ts';
 import { WorkerEndpoint } from './worker-endpoint.ts';
@@ -69,7 +69,11 @@ export class Workbench {
         const mine = session ? messages.filter((m) => session.uses(m.channelId)) : [];
         if (mine.length > 0) session!.onTrace(mine);
         if (mine.length < messages.length) {
-          this.live.push(...messages.filter((m) => !m.runId && !m.channelId.endsWith(PROBE)).map(shortened));
+          this.live.push(
+            ...messages
+              .filter((m) => !m.runId && !m.channelId.endsWith(PROBE))
+              .map((m) => shortened(maskedTrace(m, this.pool.masker))),
+          );
           if (this.live.length > LIVE_LIMIT) this.live.splice(0, this.live.length - LIVE_LIMIT);
         }
       },

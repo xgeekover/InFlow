@@ -49,7 +49,8 @@ function expand(root: unknown, path: string): { path: string; value: unknown }[]
   const head = path.slice(0, at);
   const rest = path.slice(at + 2).replace(/^\./, '');
   const list = head === '' ? root : getPath(root, head);
-  if (!Array.isArray(list)) return [];
+  // Not `[]`: a rule for the elements of a list that is not there must not pass unnoticed.
+  if (!Array.isArray(list)) return [{ path: `${head || 'message'} (list)`, value: undefined }];
   return list.flatMap((item, i) =>
     rest === ''
       ? [{ path: `${head}[${i}]`, value: item }]
@@ -59,12 +60,16 @@ function expand(root: unknown, path: string): { path: string; value: unknown }[]
 
 /** Where text beyond the last field of a fixed-length or delimited message is kept. */
 const EXTRA = '$extra';
+/** Names of the fields that the text ended in the middle of. */
+const CUT = '$cut';
 
 export function validateMessage(schema: MessageSchema, message: unknown): string[] {
   if (schema.fields.length > 0 && (message === null || typeof message !== 'object'))
     return [`message: not ${schema.format === 'json' ? 'a JSON object' : 'structured'}: ${clip(toText(message))}`];
   const extra = (message as Record<string, unknown> | null)?.[EXTRA];
   if (extra !== undefined) return [`message: unexpected text after the last field: ${clip(toText(extra))}`];
+  const cut = (message as Record<string, unknown> | null)?.[CUT];
+  if (cut !== undefined) return [`${toText(cut)}: the message ends in the middle of this field`];
   return schema.fields.flatMap((f) => expand(message, f.path).flatMap((e) => checkValue(f, e.path, e.value)));
 }
 
@@ -101,7 +106,10 @@ export function decodeWithSchema(schema: MessageSchema, text: string): unknown {
       // Half of a number is a different number, so a cut field counts as missing. Senders do trim
       // trailing blanks, so a short text is kept.
       if (raw === '' && length > 0) continue;
-      if (raw.length < length && f.type !== 'string') continue;
+      if (raw.length < length && f.type !== 'string') {
+        out[CUT] = f.path;
+        continue;
+      }
       setPath(out, f.path, coerce(f, raw));
     }
     const rest = text.slice(at).trimEnd();
@@ -113,7 +121,9 @@ export function decodeWithSchema(schema: MessageSchema, text: string): unknown {
     schema.fields.forEach((f, i) => {
       if (parts[i] !== undefined) setPath(out, f.path, coerce(f, parts[i]!));
     });
-    if (parts.length > schema.fields.length) out[EXTRA] = parts.slice(schema.fields.length).join(schema.delimiter);
+    // Many systems end a record with the delimiter as well.
+    const rest = parts.slice(schema.fields.length);
+    if (rest.some((p) => p !== '')) out[EXTRA] = rest.join(schema.delimiter);
     return out;
   }
   return schema.format === 'json' ? JSON.parse(text) : text;

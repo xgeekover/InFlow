@@ -47,6 +47,7 @@ const RECONNECT_MAX = 5000;
 const OPEN_GRACE = 25_000;
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
   if (ms <= 0) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(done, ms);
@@ -106,7 +107,7 @@ export class EndpointRuntime implements EndpointHandle {
     this.adapter = adapter;
     this.events = events;
     this.codec = adapter.manifest.payload === 'bytes' ? createCodec(spec.channel.codec, spec.schemas) : null;
-    this.masker = new Masker(spec.secrets);
+    this.masker = new Masker().add(spec.secrets);
     this.state = { ...spec.channel.behavior.initialState };
   }
 
@@ -183,10 +184,10 @@ export class EndpointRuntime implements EndpointHandle {
     this.reconnecting = (async () => {
       const endpoint = this.endpoint;
       this.endpoint = null;
-      this.setState('down', reason);
-      await endpoint?.close().catch(() => {});
       const downtime = new AbortController();
       this.downtime = downtime;
+      this.setState('down', reason);
+      await endpoint?.close().catch(() => {});
       await sleep(downMs, downtime.signal).catch(() => {});
       this.downtime = null;
       let wait = RECONNECT_MIN;
@@ -220,8 +221,7 @@ export class EndpointRuntime implements EndpointHandle {
 
   async execute(request: ExecuteRequest, signal: AbortSignal): Promise<ExecuteResult> {
     const { result } = await this.send(request, request.params as Config, signal);
-    // The result ends up in stored steps and reports, so a password an answer repeats stops here.
-    return { ...result, headers: this.masker.secretsIn(result.headers), payload: this.masker.value(result.payload) };
+    return result;
   }
 
   private async send(request: ExecuteRequest, params: Config, signal: AbortSignal, replyTo?: unknown) {
@@ -492,7 +492,7 @@ export class EndpointRuntime implements EndpointHandle {
       correlationId,
     });
     const rule = this.spec.channel.behavior.rules.find(
-      (r) => r.enabled && globMatch(r.address, message.address) && evaluateGroup(r.when, scope),
+      (r) => r.enabled && globMatch(r.address, message.address) && evaluateGroup(r.when, scope, 'empty'),
     );
     if (!rule) return { status: '', headers: {} };
     // A rule that only sends something else still accepts the request.
@@ -598,9 +598,7 @@ export class EndpointRuntime implements EndpointHandle {
   }
 
   private flushTrace(m: TraceMessage) {
-    m.address = this.masker.text(m.address);
-    m.headers = this.masker.headers(m.headers);
-    m.payload = this.masker.value(m.payload) ?? null;
+    m.payload ??= null;
     m.error = this.masker.text(m.error);
     this.events.trace([m]);
   }

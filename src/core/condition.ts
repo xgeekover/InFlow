@@ -40,13 +40,34 @@ export function canonical(value: unknown): string {
   );
 }
 
-export function evaluateCondition(c: Condition, scope: Scope): { passed: boolean; actual: unknown; expected: string } {
+/**
+ * What to do with a `{{name}}` on the right that does not exist: a check fails, a decision in the
+ * flow stops the step, and a simulator rule reads it as empty, because state starts out empty.
+ */
+type Unknown = 'fail' | 'throw' | 'empty';
+
+export function evaluateCondition(
+  c: Condition,
+  scope: Scope,
+  onUnknown: Unknown = 'fail',
+): { passed: boolean; actual: unknown; expected: string } {
   // A bare path is the common case in forms, so braces are optional on the left.
   const actual = c.left.includes('{{') ? renderValue(c.left, scope) : renderValue(`{{${c.left}}}`, scope);
+  const about = c.op === 'exists' || c.op === 'notExists';
   // Comparing with a value that does not exist would let a misspelled name pass as an empty text.
-  const unknown = unknownPaths(c.right, scope);
-  if (unknown.length > 0 && c.op !== 'exists' && c.op !== 'notExists')
-    return { passed: false, actual, expected: `${c.right} (unknown: ${unknown.join(', ')})` };
+  if (!about && onUnknown !== 'empty') {
+    const unknown = unknownPaths(c.right, scope);
+    if (unknown.length > 0) {
+      const text = `${c.right} (unknown: ${unknown.join(', ')})`;
+      if (onUnknown === 'throw') throw new Error(`The condition compares with a value that does not exist: ${text}`);
+      return { passed: false, actual, expected: text };
+    }
+    // The same goes for a check of something that is not there, such as "result ne ERROR".
+    if (onUnknown === 'fail' && actual === undefined) return { passed: false, actual, expected: c.right };
+    // null is a value of its own, not an empty text.
+    if (/^\s*\{\{[^{}]+\}\}\s*$/.test(c.right) && renderValue(c.right, scope) === null)
+      return { passed: c.op === 'eq' ? actual === null : c.op === 'ne' && actual !== null, actual, expected: 'null' };
+  }
   const expected = renderText(c.right, scope);
   const order = () => compareOrder(actual, expected);
   const passed = (() => {
@@ -85,9 +106,9 @@ export function evaluateCondition(c: Condition, scope: Scope): { passed: boolean
   return { passed, actual, expected };
 }
 
-export function evaluateGroup(group: ConditionGroup, scope: Scope): boolean {
+export function evaluateGroup(group: ConditionGroup, scope: Scope, onUnknown: Unknown = 'throw'): boolean {
   if (group.items.length === 0) return true;
-  const test = (c: Condition) => evaluateCondition(c, scope).passed;
+  const test = (c: Condition) => evaluateCondition(c, scope, onUnknown).passed;
   return group.all ? group.items.every(test) : group.items.some(test);
 }
 

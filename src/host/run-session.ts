@@ -4,6 +4,7 @@ import { summarizeLatency } from '../core/stats.ts';
 import { untilAborted } from '../engine/abort.ts';
 import { ChannelPort } from '../engine/channel-port.ts';
 import { Journal } from '../engine/journal.ts';
+import { Masker } from '../engine/masking.ts';
 import { ScenarioRunner } from '../engine/runner.ts';
 import type { EndpointHandle } from '../engine/types.ts';
 import type { Events, NodeProgress } from '../shared/ipc.ts';
@@ -38,12 +39,26 @@ export interface RunSessionDeps {
   progress(event: Events['run.progress']): void;
 }
 
+export function maskedTrace(m: TraceMessage, masker: Masker): TraceMessage {
+  return {
+    ...m,
+    operation: masker.text(m.operation),
+    address: masker.text(m.address),
+    status: masker.text(m.status),
+    correlationId: masker.text(m.correlationId),
+    headers: masker.headers(m.headers),
+    payload: masker.value(m.payload),
+    error: masker.text(m.error),
+  };
+}
+
 /** One execution from opening connections to the stored summary. */
 export class RunSession {
   readonly runId: string;
   private readonly deps: RunSessionDeps;
   private readonly controller = new AbortController();
   private readonly journal = new Journal();
+  private readonly masker: Masker;
   private readonly ports = new Map<string, ChannelPort>();
   private readonly held = new Map<string, Promise<EndpointHandle>>();
   private readonly opened = new Map<string, EndpointHandle>();
@@ -67,6 +82,7 @@ export class RunSession {
   constructor(deps: RunSessionDeps) {
     this.deps = deps;
     this.runId = deps.runId;
+    this.masker = new Masker(deps.pool.masker);
   }
 
   cancel() {
@@ -75,11 +91,13 @@ export class RunSession {
 
   /** Messages from any endpoint of this run. */
   onTrace(messages: TraceMessage[]) {
+    for (const m of messages) this.masker.learn(m.headers);
     for (const m of messages) {
       m.runId = this.runId;
       if (m.side === 'peer' && m.phase === 'response' && this.latencies.length < MAX_LATENCIES)
         this.latencies.push(m.durationMs);
-      this.traces.push(m);
+      // The scenario works with the real message; only the stored copy is masked.
+      this.traces.push(maskedTrace(m, this.masker));
     }
     this.summary.messages += messages.length;
     this.journal.add(messages);
@@ -132,6 +150,7 @@ export class RunSession {
       status = 'failed';
       error = `Results could not be stored: ${this.writeError.message}`;
     }
+    error = this.masker.text(error);
     this.summary.firstError ||= error;
     this.summary.latency = summarizeLatency(this.latencies);
     await this.deps.storage.finishRun(this.runId, status, Date.now(), this.summary);
@@ -226,7 +245,8 @@ export class RunSession {
 
   // ---- results -----------------------------------------------------------------------------
 
-  private onStep(s: StepResult) {
+  private onStep(raw: StepResult) {
+    const s = raw.status === 'running' ? raw : this.masker.value(raw);
     this.nodes[s.nodeId] ??= { running: 0, passed: 0, failed: 0, skipped: 0, lastMs: 0, message: '' };
     const node = this.nodes[s.nodeId]!;
     this.dirty.add(s.nodeId);

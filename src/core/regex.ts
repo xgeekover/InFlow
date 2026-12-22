@@ -13,7 +13,7 @@ export function matchesPattern(pattern: string, text: string): boolean {
   if (pattern.length > 500) throw new Error('Pattern is longer than 500 characters');
   const re = new RegExp(pattern, 'u');
   const input = text.slice(0, MAX_TEXT);
-  if ((pattern.match(/[*+{]/g) ?? []).length <= 1 && !/[|\\]\d?/.test(pattern.replace(/\\[dwsDWSbB.]/g, '')))
+  if ((pattern.match(/[*+?{]/g) ?? []).length <= 1 && !/[|\\]/.test(pattern.replace(/\\[dwsDWSbB.]/g, '')))
     return re.test(input);
   sandbox.pattern = re;
   sandbox.text = input;

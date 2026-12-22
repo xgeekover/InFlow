@@ -17,8 +17,18 @@ const clip = (v: unknown, max: number) => {
   return s.length > max ? `${s.slice(0, max)}…` : s;
 };
 
-/** Error texts of drivers and mappings quote the value that was wrong. */
-const unquote = (text: string) => text.replace(/"[^"]*"|'[^']*'|`[^`]*`/g, '"…"');
+/** Texts the app itself writes, which hold no message content, and codes that drivers use. */
+const OWN_ERRORS =
+  /^(No answer within \d+ ms|Expected \d+ message\(s\) within \d+ ms, saw \d+|The system answered with status \d+|Endpoint is disconnected|not connected|Connect timed out|Connection was closed[\w ]*|No response: [\w ]+|fault: \w+|The condition still holds after \d+ iterations)$/;
+const ERROR_CODE =
+  /\b(ECONN[A-Z]+|E(?:TIMEDOUT|NOTFOUND|AI_AGAIN|PIPE|HOSTUNREACH|NETUNREACH)|ER_[A-Z_]+|ORA-\d+|NJS-\d+|TNS-\d+|DPY-\d+|SQLSTATE \w+|Bad[A-Z]\w+)\b/g;
+
+/** Any other text may quote a value from a message, so only what kind of error it is leaves this PC. */
+function errorKind(text: string): string {
+  if (text === '' || OWN_ERRORS.test(text)) return text;
+  const codes = [...new Set(text.match(ERROR_CODE) ?? [])];
+  return codes.length > 0 ? codes.join(', ') : 'an error whose text is not sent';
+}
 
 /** An unnamed check is shown as its formula, which holds the value it compares with. */
 function checkName(node: FlowNode | undefined, name: string): string {
@@ -62,7 +72,7 @@ export function analysisInput(
       durationMs: Math.round(s.durationMs),
       error:
         sendPayloads || s.assertions.every((a) => a.passed)
-          ? clip(sendPayloads ? s.message : unquote(s.message), 1000)
+          ? clip(sendPayloads ? s.message : errorKind(s.message), 1000)
           : 'a check failed',
       failedChecks: s.assertions
         .filter((a) => !a.passed)
@@ -86,7 +96,7 @@ export function analysisInput(
       operation: m.operation,
       status: m.status,
       durationMs: Math.round(m.durationMs),
-      error: clip(sendPayloads ? m.error : unquote(m.error), 500),
+      error: clip(sendPayloads ? m.error : errorKind(m.error), 500),
       injectedFaults: m.faults,
       ...(sendPayloads ? { address: clip(m.address, 300), payload: clip(m.payload, 2000) } : {}),
     })),

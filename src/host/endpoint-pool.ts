@@ -2,6 +2,7 @@ import type { AdapterManifest, Config } from '../core/port.ts';
 import { normalizeConfig } from '../core/port.ts';
 import { renderText } from '../core/template.ts';
 import type { EndpointSpec } from '../engine/endpoint-runtime.ts';
+import { Masker } from '../engine/masking.ts';
 import type { EndpointEvents, EndpointHandle } from '../engine/types.ts';
 import type { Binding, Channel, ConfigRecord, Definitions, Side, TraceMessage } from '../shared/model.ts';
 import { AppError } from '../shared/rpc.ts';
@@ -32,6 +33,8 @@ interface Entry {
 export class EndpointPool {
   private readonly deps: PoolDeps;
   private readonly entries = new Map<string, Entry>();
+  /** Knows every password that was handed to an endpoint. */
+  readonly masker = new Masker();
   private readonly closing = new Map<string, Promise<void>>();
 
   constructor(deps: PoolDeps) {
@@ -168,6 +171,11 @@ export class EndpointPool {
       if (v !== null && typeof v === 'object') config[k] = values[v.$secret] ?? null;
       else config[k] = typeof v === 'string' ? renderText(v, { env: variables }) : v;
     }
-    return { config, secrets: Object.values(values) };
+    const secrets = Object.values(values);
+    this.masker.add(
+      secrets,
+      [config.username, config.user].filter((u) => typeof u === 'string'),
+    );
+    return { config, secrets };
   }
 }

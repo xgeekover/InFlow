@@ -127,6 +127,43 @@ describe('connections', () => {
   });
 });
 
+describe('MariaDB', () => {
+  it('says at once that the connection was lost', async () => {
+    p = workerPool();
+    // A relay in front of the real server, so the line can be cut while a query runs.
+    const lines = new Set<net.Socket>();
+    const relay = net.createServer((client) => {
+      const server = net.connect(3306, HOST);
+      for (const s of [client, server]) {
+        lines.add(s);
+        s.on('error', () => {});
+      }
+      client.pipe(server).pipe(client);
+    });
+    await new Promise<void>((r) => relay.listen(0, '127.0.0.1', r));
+    cleanup.push(() => relay.close());
+    const e = await p.open({
+      protocol: 'mariadb',
+      realConfig: {
+        host: '127.0.0.1',
+        port: (relay.address() as AddressInfo).port,
+        database: 'workbench',
+        user: 'root',
+        password: { $secret: 'pw' },
+      },
+    });
+    const slow = e.execute(request('query', { address: 'SELECT SLEEP(20)' }), within());
+    setTimeout(() => {
+      for (const s of lines) s.destroy();
+    }, 300);
+    const t0 = performance.now();
+    await expect(slow).rejects.toThrow(/lost|closed|ECONN/i);
+    expect(performance.now() - t0).toBeLessThan(3000);
+    const again = await e.execute(request('query', { address: 'SELECT 1 AS one' }), within());
+    expect(again.payload).toMatchObject({ rows: [{ one: 1 }] });
+  });
+});
+
 describe('workbench', () => {
   it('stops a run that is still connecting', async () => {
     // Accepts the connection and never says a word.

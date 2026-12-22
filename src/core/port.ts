@@ -1,4 +1,4 @@
-import type { ConfigRecord } from '../shared/model.ts';
+import type { Binding, Channel, ConfigRecord } from '../shared/model.ts';
 
 /** The contract every protocol implements. The engine knows nothing beyond this file. */
 
@@ -105,6 +105,13 @@ export interface ProtocolAdapter {
 export function carriesHeaders(manifest: AdapterManifest, config: ConfigRecord | Config | null): boolean {
   const except = manifest.headersExcept;
   return manifest.headers && !(except && config?.[except.key] === except.value);
+}
+
+/** Whether messages of a channel arrive with a correlation ID. Without one, a wait cannot filter by it. */
+export function correlates(manifest: AdapterManifest, channel: Channel, binding: Binding): boolean {
+  const { source } = channel.correlation;
+  const config = binding === 'real' ? channel.realConfig : channel.virtualConfig;
+  return source === 'payload' || (source === 'header' && carriesHeaders(manifest, config));
 }
 
 /** Checks a configuration against field definitions and fills in defaults. */

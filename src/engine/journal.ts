@@ -38,7 +38,9 @@ export class Journal {
     for (const message of messages) {
       this.count++;
       // Responses belong to the request step; only messages in their own right can be awaited.
-      if (message.phase === 'response' || message.error) continue;
+      if (message.phase === 'response' || message.operation === 'rule') continue;
+      // A failed step is reported by the step and may be repeated; a simulator's failed send is a lost message.
+      if (message.error && !(message.side === 'system' && message.direction === 'out')) continue;
       if (message.direction === 'out') {
         // Counted once per send: a message lost on the way was still sent, and an injected copy was not.
         if (message.faults.includes(COPY)) continue;
