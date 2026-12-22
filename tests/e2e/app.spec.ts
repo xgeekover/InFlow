@@ -93,7 +93,7 @@ test('a scenario built by hand: systems, virtual server, designer, branch, loop,
   // The body has to lead back to the loop, and the designer says so until it does.
   await expect(page.getByTestId('issues')).toContainText('확인할 것');
   await expect(page.getByRole('button', { name: '실행', exact: true })).toBeDisabled();
-  const from = page.getByTestId('node-action').locator('.source');
+  const from = page.getByTestId('node-action').locator('.source[data-handleid=out]');
   const to = page.getByTestId('node-loop').locator('.target');
   await from.hover();
   await page.mouse.down();
@@ -123,6 +123,7 @@ test('a scenario built by hand: systems, virtual server, designer, branch, loop,
   // Everything is still there after a restart.
   const second = await launch(dataDir);
   page = second.page;
+  await page.getByTestId('nav-designer').click();
   await expect(page.getByTestId('node-action')).toContainText('/stock');
   await page.getByTestId('nav-runs').click();
   await expect(page.getByTestId('run-item')).toHaveCount(2);

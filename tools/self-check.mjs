@@ -56,7 +56,10 @@ const servers = [
 const dir = mkdtempSync(join(tmpdir(), 'wb-check-'));
 const plan = join(dir, 'plan.json');
 const out = join(dir, 'result.json');
-writeFileSync(plan, JSON.stringify({ out, targets: flags.has('--servers') ? servers : [] }));
+writeFileSync(
+  plan,
+  JSON.stringify({ out, plugin: join(root, 'sdk/examples/modbus'), targets: flags.has('--servers') ? servers : [] }),
+);
 
 const unpacked = flags.has('--unpacked');
 const executable = unpacked
