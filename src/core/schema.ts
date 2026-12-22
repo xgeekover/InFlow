@@ -1,0 +1,129 @@
+import type { AssertionResult, MessageSchema, SchemaField } from '../shared/model.ts';
+import { getPath, setPath } from './path.ts';
+import { toText } from './template.ts';
+
+const clip = (s: string) => (s.length > 200 ? `${s.slice(0, 200)}…` : s);
+
+function typeMatches(field: SchemaField, value: unknown): boolean {
+  switch (field.type) {
+    case 'string':
+      return typeof value === 'string';
+    case 'integer':
+      return typeof value === 'number' && Number.isInteger(value);
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value);
+    case 'boolean':
+      return typeof value === 'boolean';
+    case 'datetime':
+      return (typeof value === 'string' || typeof value === 'number') && !Number.isNaN(new Date(value).getTime());
+    case 'object':
+      return typeof value === 'object' && value !== null && !Array.isArray(value);
+    case 'array':
+      return Array.isArray(value);
+  }
+}
+
+function checkValue(field: SchemaField, path: string, value: unknown): string[] {
+  if (value === undefined || value === null) return field.required ? [`${path}: required`] : [];
+  if (!typeMatches(field, value)) return [`${path}: expected ${field.type}, got ${clip(JSON.stringify(value) ?? '')}`];
+  const problems: string[] = [];
+  const text = toText(value);
+  if (field.length !== null && field.type === 'string' && text.length > field.length)
+    problems.push(`${path}: length ${text.length} is over ${field.length}`);
+  if (typeof value === 'number') {
+    if (field.min !== null && value < field.min) problems.push(`${path}: ${value} is below ${field.min}`);
+    if (field.max !== null && value > field.max) problems.push(`${path}: ${value} is above ${field.max}`);
+  }
+  if (field.enumValues.length > 0 && !field.enumValues.includes(text))
+    problems.push(`${path}: ${clip(text)} is not one of ${field.enumValues.join(', ')}`);
+  if (field.pattern && !new RegExp(field.pattern, 'u').test(text.slice(0, 10_000)))
+    problems.push(`${path}: ${clip(text)} does not match ${field.pattern}`);
+  return problems;
+}
+
+/** `items[].qty` applies the rule to every element. */
+function expand(root: unknown, path: string): { path: string; value: unknown }[] {
+  const at = path.indexOf('[]');
+  if (at < 0) return [{ path, value: getPath(root, path) }];
+  const head = path.slice(0, at);
+  const rest = path.slice(at + 2).replace(/^\./, '');
+  const list = head === '' ? root : getPath(root, head);
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((item, i) =>
+    rest === ''
+      ? [{ path: `${head}[${i}]`, value: item }]
+      : expand(item, rest).map((e) => ({ path: `${head}[${i}].${e.path}`, value: e.value })),
+  );
+}
+
+export function validateMessage(schema: MessageSchema, message: unknown): string[] {
+  return schema.fields.flatMap((f) => expand(message, f.path).flatMap((e) => checkValue(f, e.path, e.value)));
+}
+
+export function schemaAssertion(schema: MessageSchema, message: unknown): AssertionResult {
+  const problems = validateMessage(schema, message);
+  return {
+    name: `schema: ${schema.name}`,
+    passed: problems.length === 0,
+    expected: 'valid',
+    actual: problems.length === 0 ? 'valid' : problems.slice(0, 20).join('; '),
+  };
+}
+
+function coerce(field: SchemaField, raw: string): unknown {
+  const text = raw.trim();
+  if (text === '') return field.type === 'string' ? '' : null;
+  if (field.type === 'integer' || field.type === 'number') {
+    const n = Number(text);
+    return Number.isNaN(n) ? text : n;
+  }
+  if (field.type === 'boolean') return /^(1|y|true)$/i.test(text) ? true : /^(0|n|false)$/i.test(text) ? false : text;
+  return text;
+}
+
+/** Fixed-length and delimited text to an object. Lengths count characters. */
+export function decodeWithSchema(schema: MessageSchema, text: string): unknown {
+  const out: Record<string, unknown> = {};
+  if (schema.format === 'fixed') {
+    let at = 0;
+    for (const f of schema.fields) {
+      const length = f.length ?? 0;
+      setPath(out, f.path, coerce(f, text.slice(at, at + length)));
+      at += length;
+    }
+    return out;
+  }
+  if (schema.format === 'delimited') {
+    const parts = text.replace(/\r?\n$/, '').split(schema.delimiter);
+    schema.fields.forEach((f, i) => {
+      if (parts[i] !== undefined) setPath(out, f.path, coerce(f, parts[i]!));
+    });
+    return out;
+  }
+  return schema.format === 'json' ? JSON.parse(text) : text;
+}
+
+export function encodeWithSchema(schema: MessageSchema, message: unknown): string {
+  if (typeof message === 'string') return message;
+  if (schema.format === 'fixed') {
+    return schema.fields
+      .map((f) => {
+        const length = f.length ?? 0;
+        const text = toText(getPath(message, f.path));
+        if (text.length > length) throw new Error(`${f.path}: "${clip(text)}" is longer than ${length} characters`);
+        const numeric = f.type === 'integer' || f.type === 'number';
+        return numeric && !text.startsWith('-') ? text.padStart(length, '0') : text.padEnd(length, ' ');
+      })
+      .join('');
+  }
+  if (schema.format === 'delimited') {
+    return schema.fields
+      .map((f) => {
+        const text = toText(getPath(message, f.path));
+        if (text.includes(schema.delimiter)) throw new Error(`${f.path}: value contains the delimiter`);
+        return text;
+      })
+      .join(schema.delimiter);
+  }
+  return JSON.stringify(message);
+}

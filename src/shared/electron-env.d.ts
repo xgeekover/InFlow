@@ -1,0 +1,9 @@
+/** Only the engine process has this; Electron adds it to Node's `process`. */
+declare namespace NodeJS {
+  interface Process {
+    parentPort: {
+      postMessage(message: unknown): void;
+      on(event: 'message', listener: (e: { data: unknown }) => void): void;
+    };
+  }
+}
