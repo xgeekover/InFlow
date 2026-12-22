@@ -424,6 +424,9 @@ const ko = {
     workbench: 'Workbench',
   },
   settings: {
+    baseUrlHint: '비우면 공식 주소를 씁니다.',
+    modelsLoad: '목록',
+    modelsFound: '고를 수 있는 모델',
     title: '설정',
     language: '언어',
     theme: '테마',
@@ -451,6 +454,12 @@ const ko = {
     sampleDone: '샘플을 불러왔습니다',
   },
   error: {
+    aiKey: 'AI 서비스가 API key를 받아들이지 않았습니다. 설정에서 확인해 주세요.',
+    aiModel: 'AI 모델을 찾지 못했습니다. 설정에서 모델을 골라 주세요.',
+    aiAddress: 'AI 서비스 주소가 올바르지 않습니다.',
+    aiInsecure: 'API key는 HTTPS 주소나 이 PC로만 보냅니다.',
+    aiBusy: 'AI 서비스가 바쁩니다. 잠시 뒤에 다시 해 주세요.',
+    aiUnreachable: 'AI 서비스에 연결하지 못했습니다.',
     invalidInput: '입력값을 확인해 주세요.',
     secretMissing: '저장한 비밀번호를 이 PC에서 읽을 수 없습니다. 다시 입력해 주세요.',
     busy: '다른 시나리오가 실행 중입니다.',

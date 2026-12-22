@@ -17,6 +17,7 @@ import type {
 } from '../shared/model.ts';
 import { AppError } from '../shared/rpc.ts';
 import { analyzeRun, draftScenario } from './ai/assistant.ts';
+import { createProvider } from './ai/provider.ts';
 import { EndpointPool } from './endpoint-pool.ts';
 import { writeReport } from './report/writer.ts';
 import { RunSession } from './run-session.ts';
@@ -257,6 +258,10 @@ export class Workbench {
       const next = Settings.parse({ ...(await this.settings()), ...changes });
       await this.deps.storage.setSetting('app', next);
       return next;
+    },
+    'ai.models': async (_: null, signal: AbortSignal) => {
+      const { ai } = await this.settings();
+      return createProvider(ai, await this.aiKey(ai.secretId)).models(signal);
     },
     'ai.analyzeRun': async ({ runId, language }: { runId: string; language: 'ko' | 'en' }, signal: AbortSignal) => {
       const { ai } = await this.settings();

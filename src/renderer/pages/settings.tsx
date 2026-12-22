@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { SecretInput } from '@/components/config-form.tsx';
 import { Button } from '@/components/ui/button.tsx';
@@ -92,11 +92,17 @@ export function SettingsPage() {
 function AiForm({ value, onChange }: { value: AiSettings; onChange: (v: AiSettings) => Promise<void> }) {
   const { t } = useLocale();
   const s = t.settings;
+  const errorText = useErrorText();
   const [baseUrl, setBaseUrl] = useState(value.baseUrl);
   const [model, setModel] = useState(value.model);
+  const models = useMutation({
+    mutationFn: () => call('ai.models', null),
+    onError: (e) => toast('bad', errorText(e)),
+    onSuccess: (list) => toast('ok', `${s.modelsFound} ${list.length}`),
+  });
   return (
     <div className="grid grid-cols-2 gap-4">
-      {/* A key belongs to one service, so changing the service drops it. */}
+      {/* A key belongs to one service, so changing the service or its address drops it. */}
       <Field label={s.provider}>
         {(id) => (
           <Select
@@ -112,33 +118,20 @@ function AiForm({ value, onChange }: { value: AiSettings; onChange: (v: AiSettin
           />
         )}
       </Field>
-      <Field label={s.model}>
+      <Field label={s.baseUrl} hint={value.provider === 'anthropic' ? s.baseUrlHint : undefined}>
         {(id) => (
           <Input
             id={id}
-            value={model}
-            maxLength={100}
-            onChange={(e) => setModel(e.target.value)}
-            onBlur={() => model !== value.model && void onChange({ ...value, model: model.trim() })}
+            value={baseUrl}
+            maxLength={500}
+            placeholder={value.provider === 'anthropic' ? 'https://api.anthropic.com' : 'http://localhost:11434/v1'}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            onBlur={() =>
+              baseUrl.trim() !== value.baseUrl && void onChange({ ...value, baseUrl: baseUrl.trim(), secretId: null })
+            }
           />
         )}
       </Field>
-      {value.provider === 'openai-compatible' && (
-        <Field label={s.baseUrl}>
-          {(id) => (
-            <Input
-              id={id}
-              value={baseUrl}
-              maxLength={500}
-              placeholder="http://localhost:11434/v1"
-              onChange={(e) => setBaseUrl(e.target.value)}
-              onBlur={() =>
-                baseUrl !== value.baseUrl && void onChange({ ...value, baseUrl: baseUrl.trim(), secretId: null })
-              }
-            />
-          )}
-        </Field>
-      )}
       <Field label={s.apiKey}>
         {(id) => (
           <SecretInput
@@ -147,6 +140,28 @@ function AiForm({ value, onChange }: { value: AiSettings; onChange: (v: AiSettin
             value={value.secretId ? { $secret: value.secretId } : null}
             onChange={(v) => void onChange({ ...value, secretId: v?.$secret ?? null })}
           />
+        )}
+      </Field>
+      <Field label={s.model}>
+        {(id) => (
+          <div className="flex gap-1.5">
+            <Input
+              id={id}
+              list="ai-models"
+              value={model}
+              maxLength={100}
+              onChange={(e) => setModel(e.target.value)}
+              onBlur={() => model.trim() !== value.model && void onChange({ ...value, model: model.trim() })}
+            />
+            <datalist id="ai-models">
+              {models.data?.map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+            <Button disabled={models.isPending} onClick={() => models.mutate()}>
+              {s.modelsLoad}
+            </Button>
+          </div>
         )}
       </Field>
       <div className="col-span-2 grid gap-1">

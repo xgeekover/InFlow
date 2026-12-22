@@ -17,7 +17,7 @@ describe('reports', () => {
   let snapshot: RunSnapshot;
   beforeAll(async () => {
     wb = await startWorkbench();
-    await wb.invoke('sample.install', null);
+    await wb.installSample(200);
     const run = await wb.execute('smp-sc-flow', 'smp-env-sim');
     expect(run.status).toBe('passed');
     snapshot = run.snapshot;

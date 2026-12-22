@@ -425,6 +425,9 @@ const en: Locale = {
     workbench: 'Workbench',
   },
   settings: {
+    baseUrlHint: 'Leave empty for the official address.',
+    modelsLoad: 'List',
+    modelsFound: 'Models to choose from:',
     title: 'Settings',
     language: 'Language',
     theme: 'Theme',
@@ -452,6 +455,12 @@ const en: Locale = {
     sampleDone: 'The sample was loaded',
   },
   error: {
+    aiKey: 'The AI service did not accept the API key. Check it in the settings.',
+    aiModel: 'The AI model was not found. Choose one in the settings.',
+    aiAddress: 'The address of the AI service is not valid.',
+    aiInsecure: 'An API key is only sent over HTTPS or to this PC.',
+    aiBusy: 'The AI service is busy. Try again in a moment.',
+    aiUnreachable: 'The AI service cannot be reached.',
     invalidInput: 'Check the values you entered.',
     secretMissing: 'A saved password cannot be read on this PC. Please enter it again.',
     busy: 'Another scenario is running.',
