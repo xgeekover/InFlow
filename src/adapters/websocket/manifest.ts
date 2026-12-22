@@ -13,6 +13,7 @@ export const websocketManifest: AdapterManifest = {
     listens: true,
     connects: true,
     waits: true,
+    paces: true,
   },
   payload: 'bytes',
   reply: 'send',

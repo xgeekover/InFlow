@@ -5,12 +5,24 @@ import { Limits } from '../../shared/ipc.ts';
 /**
  * Version 1 had another name and with it another folder. The first start takes a copy of what is
  * there; the old file stays as it is. Passwords come along as well, but most systems let only the
- * app that saved them read them, so they may have to be entered again.
+ * app that saved them read them, so they may have to be entered again. Throws when it cannot be
+ * read, and leaves nothing behind.
  */
 export function adoptOldDatabase(file: string, old: string): boolean {
   if (existsSync(file) || !existsSync(old)) return false;
   const part = `${file}.part`;
   rmSync(part, { force: true });
+  try {
+    copy(old, part);
+    renameSync(part, file);
+  } catch (e) {
+    rmSync(part, { force: true });
+    throw e;
+  }
+  return true;
+}
+
+function copy(old: string, part: string) {
   const from = new DatabaseSync(old, { readOnly: true });
   try {
     from.prepare('VACUUM INTO ?').run(part);
@@ -29,6 +41,4 @@ export function adoptOldDatabase(file: string, old: string): boolean {
   } finally {
     db.close();
   }
-  renameSync(part, file);
-  return true;
 }

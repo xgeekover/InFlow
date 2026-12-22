@@ -29,6 +29,20 @@ const nameOf = (session: string | undefined, topics: string[]) =>
         .digest('hex')
         .slice(0, 18)}`;
 
+/** Whether a topic belongs to one of the filters, which may have wildcards or be shared by a group. */
+function matcherOf(filters: string[]): (topic: string) => boolean {
+  const rules = filters.map((f) => f.replace(/^\$share\/[^/]+\//, '').split('/'));
+  return (topic) => {
+    const parts = topic.split('/');
+    return rules.some((rule) => {
+      const rest = rule.at(-1) === '#';
+      const fixed = rest ? rule.slice(0, -1) : rule;
+      if (rest ? parts.length < fixed.length : parts.length !== fixed.length) return false;
+      return fixed.every((r, i) => r === '+' || r === parts[i]);
+    });
+  };
+}
+
 /** The peer and the simulated system are both clients of the same broker. */
 class MqttEndpoint implements Endpoint {
   private readonly config: Config;
@@ -66,29 +80,25 @@ class MqttEndpoint implements Endpoint {
     // Before the connection is there: a broker with a session sends what it kept at once.
     if (ctx.paced) {
       const pending = new Pending();
+      const matches = matcherOf(topics);
       const acknowledge = (client as unknown as { _sendPacket(p: object): void })._sendPacket.bind(client);
       client.handleMessage = (packet, next) => {
         const m = packet as IPublishPacket;
-        pending.add();
         // The library acknowledges before it goes on, one message at a time. Many are saved together
         // here, so it goes on at once, and each acknowledgement follows when its message is safe. One
         // that could not be kept gets none, so it comes again with the next connection.
         const later = m.qos === 1;
-        const kept = receive(m.topic, m.payload as Buffer, m).finally(() => pending.done());
-        if (m.qos === 2)
-          kept.then(
-            () => next(),
-            (e: Error) => next(e),
-          );
-        else {
-          kept.then(
-            () => {
-              if (later && client.connected) acknowledge({ cmd: 'puback', messageId: m.messageId, reasonCode: 0 });
-            },
-            () => {},
-          );
-          pending.whenFree(() => next(later ? new Error('acknowledged later') : undefined));
-        }
+        const body = m.payload as Buffer;
+        // A session under a name that the user chose may still have topics that were taken out.
+        const kept = matches(m.topic) ? receive(m.topic, body, m) : Promise.resolve();
+        pending.track(body.byteLength, kept);
+        kept.then(
+          () => {
+            if (later && client.connected) acknowledge({ cmd: 'puback', messageId: m.messageId, reasonCode: 0 });
+          },
+          () => {},
+        );
+        pending.whenFree(() => next(later ? new Error('acknowledged later') : undefined));
       };
     } else client.on('message', (topic, body, packet) => void receive(topic, body, packet));
     try {
@@ -99,7 +109,10 @@ class MqttEndpoint implements Endpoint {
       });
       client.on('error', () => {});
       if (topics.length > 0) {
-        const granted = await client.subscribeAsync(topics, { qos: Number(config.qos ?? 1) as Qos });
+        // With QoS 2 the library confirms a message before anybody has it, and a broker does not send
+        // it again after that. With 1 it does, until the message is safe.
+        const qos = Math.min(Number(config.qos ?? 1), ctx.paced ? 1 : 2) as Qos;
+        const granted = await client.subscribeAsync(topics, { qos });
         const refused = granted.filter((g) => g.qos >= 128).map((g) => g.topic);
         if (refused.length > 0) throw new Error(`The broker refused the subscription: ${refused.join(', ')}`);
       }

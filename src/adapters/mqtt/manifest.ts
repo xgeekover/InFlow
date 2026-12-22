@@ -29,6 +29,7 @@ export const mqttManifest: AdapterManifest = {
     listens: false,
     connects: true,
     waits: true,
+    paces: true,
     addressKey: 'subscribe',
   },
   payload: 'bytes',

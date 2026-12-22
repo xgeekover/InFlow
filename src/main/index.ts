@@ -44,8 +44,10 @@ async function start() {
   const vault = new SecretVault();
   const args = [app.getPath('userData')];
   // Not for a folder that was chosen on purpose, such as the one of a check.
-  if (!dataArg) args.push(join(app.getPath('appData'), 'MES Integration Workbench', 'workbench.db'));
+  const old = join(app.getPath('appData'), 'MES Integration Workbench', 'workbench.db');
+  if (!dataArg) args.push(old);
   const engine = new EngineProcess(args, vault);
+  engine.oldDataLeft = (reason) => tellOldDataLeft(old, reason);
 
   if (selfCheck) {
     app.exit(await runSelfCheck(engine, vault, selfCheck));
@@ -91,6 +93,20 @@ async function start() {
       stopped = true;
       app.quit();
     });
+  });
+}
+
+function tellOldDataLeft(old: string, reason: string) {
+  const ko = app.getLocale().startsWith('ko');
+  const mine = join(app.getPath('userData'), 'flowcraft.db');
+  void dialog.showMessageBox({
+    type: 'warning',
+    message: ko
+      ? '이전 버전의 자료를 가져오지 못했습니다.'
+      : 'The data of the previous version could not be taken over.',
+    detail: ko
+      ? `새 자료로 시작합니다. 이전 파일은 그대로 있습니다.\n${old}\n\n원인: ${reason}\n\n다시 시도하려면 앱을 끝내고 다음 파일을 다른 곳으로 옮긴 뒤 다시 시작하세요.\n${mine}`
+      : `FlowCraft starts with new data. The old file is unchanged.\n${old}\n\nReason: ${reason}\n\nTo try again, quit, move this file elsewhere and start again.\n${mine}`,
   });
 }
 

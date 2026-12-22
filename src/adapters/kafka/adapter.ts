@@ -233,9 +233,34 @@ class KafkaLog implements LogSource {
           });
           stream.once('error', reject);
         });
+      await this.keepStart();
     } catch (e) {
       await this.close();
       throw reasonOf(e);
+    }
+  }
+
+  /**
+   * Saves where reading begins. Until something is finished the group would have no position, and a
+   * reader that comes back would begin at the end once more and skip what was sent meanwhile.
+   */
+  private async keepStart() {
+    for (let left = 10; ; left--) {
+      const offsets = [...this.stream!.offsetsToFetch]
+        .map(([key, offset]) => {
+          const at = key.lastIndexOf(':');
+          return { topic: key.slice(0, at), partition: Number(key.slice(at + 1)), offset, leaderEpoch: -1 };
+        })
+        .filter((o) => this.mine(o.topic, o.partition));
+      if (offsets.length === 0) return;
+      try {
+        await this.consumer!.commit({ offsets });
+        return;
+      } catch (e) {
+        // Another reader joins at the same moment, which changes who has which partition.
+        if (left === 0) throw e;
+        await new Promise((r) => setTimeout(r, 300));
+      }
     }
   }
 

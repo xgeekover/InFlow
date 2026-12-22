@@ -14,6 +14,8 @@ export interface SourceRecord {
   key: string;
   address: string;
   headers: Record<string, string>;
+  /** The source may hand it out a second time after a new connection. */
+  repeats?: boolean;
   /** Decoded when `decode` is called, so that a message nobody can read is dealt with like any other error. */
   decode(): unknown;
 }
@@ -91,6 +93,7 @@ class LogReader implements Source {
       key: r.key,
       address: r.address,
       headers: r.headers,
+      repeats: true,
       decode: () => (codec ? codec.decode(r.payload as Uint8Array) : r.payload),
     }));
   }
@@ -107,11 +110,12 @@ class LogReader implements Source {
 
 interface Arrival {
   row: Omit<InboxRow, 'id'>;
+  bytes: number;
   kept(): void;
   failed(e: unknown): void;
 }
 const FORGET_MS = 10_000;
-/** Senders that are kept waiting for room, and what they may hold in memory meanwhile. */
+/** Senders that are kept waiting for room and do not stop by themselves, and what they may hold in memory. */
 const MAX_PARKED = 1000;
 const MAX_PARKED_BYTES = 64 * 1024 * 1024;
 /** The sender must not believe that the event arrived. Adapters pass that on in their own way. */
@@ -132,7 +136,8 @@ class InboxReader implements Source {
   private waiting = 0;
   private forgotten = 0;
   private readonly readers: (() => void)[] = [];
-  private readonly room: (() => void)[] = [];
+  /** Waiting for room, in the order in which they came. */
+  private readonly room: Arrival[] = [];
   private parkedBytes = 0;
   private closed = false;
 
@@ -166,27 +171,21 @@ class InboxReader implements Source {
   private async receive(m: Inbound): Promise<OperationResult | undefined> {
     const { deps } = this;
     if (this.closed) throw new NotKept('The stream is not receiving');
+    const bytes = m.payload instanceof Uint8Array ? m.payload.byteLength : 0;
     // Nobody overtakes those that wait already.
-    if (this.room.length > 0 || this.waiting + this.arrivals.length >= deps.settings.inboxSize) {
-      if (deps.data.overflow === 'dropNewest') {
-        deps.dropped(1);
-        return { status: '503', headers: {} };
-      }
-      if (deps.data.overflow === 'block') {
-        const bytes = m.payload instanceof Uint8Array ? m.payload.byteLength : 0;
-        if (this.room.length >= MAX_PARKED || this.parkedBytes + bytes > MAX_PARKED_BYTES) {
-          deps.dropped(1);
-          return { status: '503', headers: {} };
-        }
-        this.parkedBytes += bytes;
-        await new Promise<void>((resolve) => this.room.push(resolve));
-        this.parkedBytes -= bytes;
-        if (this.closed) throw new NotKept('The stream is not receiving');
-      }
+    const full = this.room.length > 0 || this.waiting + this.arrivals.length >= deps.settings.inboxSize;
+    const { overflow } = deps.data;
+    const crowded = this.room.length >= MAX_PARKED || this.parkedBytes + bytes > MAX_PARKED_BYTES;
+    if (
+      full &&
+      (overflow === 'dropNewest' || (overflow === 'block' && crowded && !deps.adapter.manifest.source!.paces))
+    ) {
+      deps.dropped(1);
+      return { status: '503', headers: {} };
     }
     const payload = m.payload instanceof Uint8Array ? m.payload : (JSON.stringify(m.payload) ?? null);
     await new Promise<void>((kept, failed) => {
-      this.arrivals.push({
+      const arrival: Arrival = {
         row: {
           ts: Date.now(),
           operation: m.operation,
@@ -194,9 +193,16 @@ class InboxReader implements Source {
           headers: JSON.stringify(maskHeadersOut(m.headers)),
           payload,
         },
+        bytes,
         kept,
         failed: (e) => failed(new NotKept(`The event could not be kept: ${(e as Error).message}`)),
-      });
+      };
+      if (full && overflow === 'block') {
+        this.parkedBytes += bytes;
+        this.room.push(arrival);
+        return;
+      }
+      this.arrivals.push(arrival);
       this.flush();
     });
     return { status: '202', headers: {} };
@@ -270,8 +276,12 @@ class InboxReader implements Source {
     }));
   }
   private admit() {
-    for (let free = this.deps.settings.inboxSize - this.waiting; free > 0 && this.room.length > 0; free--)
-      this.room.shift()!();
+    const free = this.deps.settings.inboxSize - this.waiting - this.arrivals.length;
+    const next = free > 0 ? this.room.splice(0, free) : [];
+    if (next.length === 0) return;
+    for (const a of next) this.parkedBytes -= a.bytes;
+    this.arrivals.push(...next);
+    this.flush();
   }
 
   async commit(positions: Record<string, string>) {
@@ -290,7 +300,8 @@ class InboxReader implements Source {
     this.closed = true;
     const endpoint = this.endpoint;
     this.endpoint = null;
-    for (const r of [...this.room.splice(0), ...this.readers.splice(0)]) r();
+    for (const a of this.room.splice(0)) a.failed(new Error('The stream is not receiving'));
+    for (const r of this.readers.splice(0)) r();
     await endpoint?.close();
   }
 }

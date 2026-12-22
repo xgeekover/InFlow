@@ -45,7 +45,11 @@ export const spawnHere: Spawn = (name, data, events) => {
 };
 
 type ToRuns = { w: number } & ({ spawn: { name: string; data: ExecData } } | { m: unknown } | { end: true });
-type FromRuns = { w: number } & ({ m: unknown } | { ended: { outOfMemory: boolean; message: string } });
+type FromRuns = { w: number } & (
+  | { m: unknown }
+  | { ended: { outOfMemory: boolean; message: string } }
+  | { gone: true }
+);
 
 /**
  * The other end, in a process that does nothing else. V8 ends a whole process when a Worker asks
@@ -68,7 +72,8 @@ export function serveSpawns(port: PortLike, spawn: Spawn = spawnHere): (message:
         }),
       );
     else if ('end' in m) {
-      void workers.get(m.w)?.terminate();
+      const gone = () => send({ w: m.w, gone: true });
+      (workers.get(m.w)?.terminate() ?? Promise.resolve()).then(gone, gone);
       workers.delete(m.w);
     } else workers.get(m.w)?.postMessage(m.m);
   };
@@ -77,6 +82,8 @@ export function serveSpawns(port: PortLike, spawn: Spawn = spawnHere): (message:
 /** The engine's line to that process. When it dies its Workers have ended, and new ones wait for the next. */
 export class RemoteSpawner {
   private readonly workers = new Map<number, WorkerEvents>();
+  /** Those that were told to end and may still be at work. */
+  private readonly ending = new Map<number, () => void>();
   private queue: ToRuns[] = [];
   private port: PortLike | null = null;
   private line: unknown = null;
@@ -91,7 +98,10 @@ export class RemoteSpawner {
       if (this.line !== line) return;
       const m = message as FromRuns;
       const events = this.workers.get(m.w);
-      if ('m' in m) events?.message(m.m);
+      if ('gone' in m) {
+        this.ending.get(m.w)?.();
+        this.ending.delete(m.w);
+      } else if ('m' in m) events?.message(m.m);
       else {
         this.workers.delete(m.w);
         events?.ended(m.ended);
@@ -106,6 +116,8 @@ export class RemoteSpawner {
     this.line = null;
     const all = [...this.workers.values()];
     this.workers.clear();
+    for (const gone of this.ending.values()) gone();
+    this.ending.clear();
     for (const w of all) w.ended({ outOfMemory: false, message: 'The process for flows stopped' });
   }
   private send(m: ToRuns) {
@@ -122,7 +134,10 @@ export class RemoteSpawner {
         if (this.workers.has(w)) this.send({ w, m });
       },
       terminate: async () => {
-        if (this.workers.delete(w)) this.send({ w, end: true });
+        if (!this.workers.delete(w)) return;
+        this.send({ w, end: true });
+        // Without a process it has not begun.
+        if (this.port) await new Promise<void>((resolve) => this.ending.set(w, resolve));
       },
     };
   };

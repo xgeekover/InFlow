@@ -73,7 +73,13 @@ export class Streams {
   }
   /** Stops a stream that does not exist any more, and removes what it kept. */
   async remove(pipelineId: string): Promise<void> {
-    await this.stop(pipelineId, 'stop', 3000);
+    this.unwant(pipelineId);
+    // It may be on its way up or down, and its file is in use until that is over.
+    const over = () => !this.active.has(pipelineId) && !this.starting.has(pipelineId);
+    for (const limit = Date.now() + 30_000; !over() && Date.now() < limit; ) {
+      await this.stop(pipelineId, 'stop', 3000);
+      if (!over()) await new Promise((r) => setTimeout(r, 50));
+    }
     const file = this.file(pipelineId);
     for (const end of ['', '-wal', '-shm']) rmSync(`${file}${end}`, { force: true });
   }

@@ -184,6 +184,44 @@ describe('event streams on real servers', () => {
     expect(ok).toMatchObject({ state: 'running', counters: { dead: 0 } });
   });
 
+  it('skips nothing when it begins at the end and dies before the first event is delivered', async () => {
+    await setup('kafka');
+    const input = await topic('in', 2);
+    await produce(input, numbers(10));
+    const port = freePort();
+    await w.save('systems', { id: 'mes', name: 'MES', role: 'MES' });
+    await w.save('channels', {
+      id: 'mes',
+      systemId: 'mes',
+      name: 'MES',
+      protocol: 'tcp',
+      realConfig: { host: '127.0.0.1', port },
+      virtualConfig: { port },
+    } as Partial<Channel>);
+    await pipe(
+      'p',
+      chainOf(['source', { channelId: 'kafka', address: input, from: 'latest', groupId: fresh('g') }], {
+        channelId: 'mes',
+        operation: 'send',
+      }),
+    );
+    await start('p');
+    await produce(input, numbers(50, 10));
+    await until(
+      () => status('p'),
+      (s) => s!.counters.read === 50,
+    );
+    await w.data.crash('pipeline:p');
+    await produce(input, numbers(100, 60));
+    await until(
+      () => status('p'),
+      (s) => s!.restarts === 1 && s!.counters.read === 200,
+    );
+    await w.invoke('simulator.start', { channelId: 'mes', environmentId: 'sim' });
+    // Neither the ten from before the start nor anything after it is missing or too much.
+    expect((await drained('p', 150))!.counters.delivered).toBe(150);
+  });
+
   it.each(['postgresql', 'mariadb', 'mssql', 'oracle'])(
     'reads a growing table of %s and writes it to another one',
     async (db) => {

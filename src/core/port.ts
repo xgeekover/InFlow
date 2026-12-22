@@ -40,6 +40,11 @@ export interface SourceDef {
   connects: boolean;
   /** A sender waits when it is not read. Otherwise something is lost when everything is full. */
   waits: boolean;
+  /**
+   * The connection is not read while many events are unfinished, so none of them ever has to be
+   * turned away. Without it a sender that waits for an answer is told when there is no room.
+   */
+  paces?: boolean;
   /** The setting that says what to receive, which a source step can replace. */
   addressKey?: string;
   /** `poll`: the query takes the cursor by name instead of by position. */

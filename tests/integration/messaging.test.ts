@@ -257,6 +257,48 @@ describe('MQTT on a real broker', () => {
     await second.close();
     await publisher.close();
   });
+  it('takes no more than QoS 1 for a stream, and only the topics it wants under a name that was used before', async () => {
+    const base = `${run}/session`;
+    const got: string[] = [];
+    const open = async (subscribe: string) => {
+      const e = mqttAdapter.createClient(
+        { url: `mqtt://${HOST}:1883`, clientId: `fixed-${run.replaceAll('/', '-')}`, subscribe, qos: 2 },
+        {
+          receive: async (m) => {
+            got.push(m.address);
+            return { status: '202', headers: {} };
+          },
+          lost: () => {},
+          dataDir: '',
+          paced: true,
+          session: 'x',
+        },
+      );
+      await e.open();
+      return e;
+    };
+    await (await open(`${base}/old`)).close();
+    const reader = await open(`${base}/+/new, ${base}/all/#`);
+    const publisher = mqttAdapter.createClient(
+      { url: `mqtt://${HOST}:1883` },
+      { receive: async () => undefined, lost: () => {}, dataDir: '' },
+    );
+    await publisher.open();
+    for (const address of ['old', '1/new', 'all', 'all/a/b', '1/2/new'])
+      await publisher.execute(
+        {
+          operation: 'publish',
+          address: `${base}/${address}`,
+          params: { qos: '2' },
+          headers: {},
+          payload: Buffer.from('x'),
+        },
+        within(),
+      );
+    await expect.poll(() => got).toEqual([`${base}/1/new`, `${base}/all`, `${base}/all/a/b`]);
+    await reader.close();
+    await publisher.close();
+  });
   it('fails clearly when the broker is not there', async () => {
     p = workerPool();
     await expect(p.open({ protocol: 'mqtt', realConfig: { url: 'mqtt://127.0.0.1:1' } })).rejects.toThrow(

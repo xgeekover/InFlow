@@ -90,7 +90,7 @@ export class Progress {
     return this.partitions.get(partition)?.last ?? null;
   }
   /**
-   * Whether a record was read before. A new connection begins at the last saved position, so it hands
+   * Whether a record of a source with positions that only rise was read before. A new connection begins at the last saved position, so it hands
    * out again what is still on its way here. Later events with lower positions are new ones, from a
    * source that was made again and counts from the beginning.
    */

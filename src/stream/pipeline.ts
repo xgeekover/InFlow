@@ -348,7 +348,7 @@ export class PipelineRuntime {
       }
       input.quiet = 0;
       for (const record of records) {
-        if (input.progress.knows(record.partition, record.position, record.ts)) continue;
+        if (record.repeats && input.progress.knows(record.partition, record.position, record.ts)) continue;
         while (this.closing) await this.closing;
         this.counters.read++;
         const waiting = this.accept(input, record);

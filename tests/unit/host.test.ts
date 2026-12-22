@@ -1,11 +1,14 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FileRequest } from '../../src/engine/services.ts';
 import { RemoteSpawner, type Spawned, serveSpawns, type WorkerEvents } from '../../src/host/exec-spawn.ts';
 import { FileStore } from '../../src/host/files.ts';
+import { Locks } from '../../src/host/locks.ts';
 import { Schedules } from '../../src/host/schedules.ts';
+import { adoptOldDatabase } from '../../src/host/storage/legacy.ts';
 
 describe('schedules', () => {
   afterEach(() => {
@@ -210,5 +213,49 @@ describe('workers in another process', () => {
     connect();
     expect(spawned.map((s) => s.name)).toEqual(['a', 'b', 'c']);
     expect(spawned[2]!.got).toEqual([]);
+  });
+});
+
+describe('locks', () => {
+  const tick = () => new Promise((r) => setTimeout(r, 2));
+  it('keep everybody out until the holder is done, also when one that waited goes away', async () => {
+    const locks = new Locks();
+    const done = await locks.take(['x'], 'A');
+    void locks.take(['x'], 'B');
+    const got: string[] = [];
+    void locks.take(['x', 'y'], 'C').then(() => got.push('C'));
+    await tick();
+    locks.releaseAll('B');
+    void locks.take(['x'], 'D').then(() => got.push('D'));
+    await tick();
+    expect(got).toEqual([]);
+    done();
+    await tick();
+    expect(got).toEqual(['C']);
+    locks.releaseAll('C');
+    await tick();
+    expect(got).toEqual(['C', 'D']);
+  });
+});
+
+describe('the data of version 1', () => {
+  it('is copied once, and a file that cannot be read leaves nothing behind', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'old-'));
+    const at = (name: string) => join(dir, name);
+    writeFileSync(at('broken.db'), 'this is not a database at all, only some text');
+    writeFileSync(at('empty.db'), '');
+    expect(() => adoptOldDatabase(at('new.db'), at('broken.db'))).toThrow();
+    expect(() => adoptOldDatabase(at('new.db'), at('empty.db'))).toThrow();
+    expect(readdirSync(dir).sort()).toEqual(['broken.db', 'empty.db']);
+
+    const old = new DatabaseSync(at('old.db'));
+    old.exec('CREATE TABLE runs (id TEXT); CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
+    old.exec("INSERT INTO runs VALUES ('a')");
+    old.close();
+    const before = readFileSync(at('old.db'));
+    expect(adoptOldDatabase(at('new.db'), at('old.db'))).toBe(true);
+    expect(adoptOldDatabase(at('new.db'), at('old.db'))).toBe(false);
+    expect(readFileSync(at('old.db')).equals(before)).toBe(true);
+    expect(existsSync(at('new.db.part'))).toBe(false);
   });
 });

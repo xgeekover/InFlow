@@ -1,13 +1,17 @@
 import { mkdtempSync } from 'node:fs';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { tcpAdapter } from '../../src/adapters/tcp/adapter.ts';
+import { websocketAdapter } from '../../src/adapters/websocket/adapter.ts';
 import type { ProtocolAdapter } from '../../src/core/port.ts';
 import type { WorkflowRequest } from '../../src/engine/services.ts';
 import { createSource, type SourceDeps } from '../../src/stream/sources.ts';
 import { StreamStore } from '../../src/stream/store.ts';
 import { graph } from '../helpers/graph.ts';
 import { memoryWorld, stream, until } from '../helpers/stream.ts';
+import { freePort } from '../helpers/worker-pool.ts';
 
 const SOURCE = { channelId: 'ch' };
 const SINK = { channelId: 'ch', operation: 'put' };
@@ -61,6 +65,33 @@ describe('windows and connections', () => {
     world.push(5);
     runtime.inject({ nodeId: 'in', spec: disconnect });
     await until(() => world.delivered.length === 3);
+    await runtime.stop('stop', 500);
+  });
+  it('takes every row of a query, also when several have the same cursor or a lower one', async () => {
+    const { world, adapter } = memoryWorld();
+    const rows = [7, 7, 7, 9, 8].map((seq, id) => ({ id, seq }));
+    Object.assign(adapter.manifest, { source: { ...adapter.manifest.source, kind: 'poll' } });
+    const make = adapter.createClient;
+    let asked = 0;
+    adapter.createClient = (config, ctx) => {
+      const endpoint = make(config, ctx);
+      return {
+        ...endpoint,
+        execute: async (op, signal) =>
+          op.address === 'query'
+            ? { status: 'ok', headers: {}, payload: { rows: asked++ === 0 ? rows : [] } }
+            : endpoint.execute(op, signal),
+      };
+    };
+    const { runtime } = stream(adapter, {
+      graph: graph(
+        { in: ['source', { ...SOURCE, query: 'query', cursorField: 'seq', cursorStart: '0' }], out: ['sink', SINK] },
+        ['in>out'],
+      ),
+    });
+    await runtime.start();
+    await until(() => world.delivered.length === 5);
+    expect(world.delivered.map((d) => (d.payload as { id: number }).id)).toEqual([0, 1, 2, 3, 4]);
     await runtime.stop('stop', 500);
   });
   it('stops reading while a window that is due cannot be delivered', async () => {
@@ -295,7 +326,11 @@ describe('dead letters that are tried again', () => {
 });
 
 describe('inbox', () => {
-  const inbox = (data: Record<string, unknown>, settings: Record<string, unknown> = {}) => {
+  const inbox = (
+    data: Record<string, unknown>,
+    settings: Record<string, unknown> = {},
+    extra: Record<string, unknown> = {},
+  ) => {
     let receive!: (m: unknown) => Promise<unknown>;
     const store = new StreamStore(join(mkdtempSync(join(tmpdir(), 'fc-')), 's.db'));
     const events: string[] = [];
@@ -304,7 +339,7 @@ describe('inbox', () => {
       data: { listen: false, address: '', overflow: 'block', ...data } as never,
       spec: { config: {} } as never,
       adapter: {
-        manifest: { label: 'x', source: { kind: 'push' } },
+        manifest: { label: 'x', source: { kind: 'push', ...extra } },
         createClient: (_: unknown, ctx: { receive: typeof receive }) => {
           receive = ctx.receive;
           return { open: async () => {}, close: async () => {} };
@@ -341,6 +376,61 @@ describe('inbox', () => {
     await source.close();
     // They did not get through, and nobody told them otherwise.
     expect((await Promise.all(parked)).every((r) => r instanceof Error)).toBe(true);
+  });
+  it('turns nobody away when the connection stops reading by itself', async () => {
+    const { source, events, send } = inbox({ overflow: 'block' }, {}, { paces: true });
+    await source.open();
+    const all = Promise.all(Array.from({ length: 5000 }, () => send()));
+    let read = 0;
+    while (read < 5000) read += (await source.read(500, 50)).length;
+    expect((await all).every((r) => (r as { status: string }).status === '202')).toBe(true);
+    expect(events).toEqual([]);
+    await source.close();
+  });
+  it.each(['tcp', 'websocket'])('loses nothing of a burst over %s that is much larger than the inbox', async (name) => {
+    const port = freePort();
+    const dir = mkdtempSync(join(tmpdir(), 'fc-'));
+    const store = new StreamStore(join(dir, 's.db'));
+    const events: string[] = [];
+    const source = createSource({
+      nodeId: 'n',
+      data: { listen: true, address: '', overflow: 'block' } as never,
+      spec: { config: { host: '127.0.0.1', port, framing: 'newline', path: '/' }, dataDir: dir } as never,
+      adapter: name === 'tcp' ? tcpAdapter : websocketAdapter,
+      codec: null,
+      store,
+      worker: 0,
+      settings: { pipelineId: 'p', inboxSize: 100, retentionMs: 1, buffer: 1 },
+      env: {},
+      sinceTs: null,
+      resume: () => null,
+      lost: (r) => events.push(`lost ${r}`),
+      dropped: (n) => events.push(`dropped ${n}`),
+    });
+    await source.open();
+    const lines = Array.from({ length: 10_000 }, (_, i) => `m${i}`);
+    let end: () => void;
+    if (name === 'tcp') {
+      const socket = net.connect(port, '127.0.0.1');
+      socket.write(lines.map((l) => `${l}\n`).join(''));
+      end = () => socket.destroy();
+    } else {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/`);
+      await new Promise((r) => socket.addEventListener('open', r));
+      for (const l of lines) socket.send(l);
+      end = () => socket.close();
+    }
+    const got: unknown[] = [];
+    for (let quiet = 0; got.length < lines.length && quiet < 20; quiet++)
+      for (const r of await source.read(500, 100)) {
+        got.push(r.decode());
+        quiet = 0;
+      }
+    expect(got).toEqual(lines);
+    expect(events).toEqual([]);
+    end();
+    await source.close();
+    store.close();
   });
   it('tells the sender when an event could not be kept, and asks for a new connection', async () => {
     const { source, store, events, send } = inbox({});

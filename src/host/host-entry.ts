@@ -13,7 +13,13 @@ const dataDir = process.argv[2]!;
 const oldDatabase = process.argv[3];
 const port = process.parentPort;
 
-if (oldDatabase) adoptOldDatabase(join(dataDir, 'flowcraft.db'), oldDatabase);
+let notAdopted = '';
+try {
+  if (oldDatabase) adoptOldDatabase(join(dataDir, 'flowcraft.db'), oldDatabase);
+} catch (e) {
+  // The app is of use without it, and the old file is still there.
+  notAdopted = (e as Error).message;
+}
 const { storage, stop } = startStorage(join(dataDir, 'flowcraft.db'), (reason) => {
   // Nothing can be saved any more, so Main restarts this process.
   console.error(`storage stopped: ${reason}`);
@@ -72,3 +78,4 @@ port.on('message', (e) => {
 });
 await plane.start();
 rpc.emit('ready', null);
+if (notAdopted) rpc.emit('oldDataLeft', notAdopted);

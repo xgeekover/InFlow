@@ -43,6 +43,8 @@ export class EngineProcess {
   private metrics: NodeJS.Timeout | null = null;
   /** The last lines the engine printed, for the self-check report. */
   readonly log: string[] = [];
+  /** The data of version 1 is there but could not be taken over. */
+  oldDataLeft: (reason: string) => void = () => {};
 
   /** `args`: the data directory, and the database of version 1 if there may be one. */
   constructor(args: string[], vault: Pick<SecretVault, 'resolve' | 'protect'>) {
@@ -77,6 +79,7 @@ export class EngineProcess {
     this.child = child;
     this.rpc = rpc;
     child.on('message', (m) => rpc.receive(m));
+    rpc.on<string>('oldDataLeft', (reason) => this.oldDataLeft(reason));
     for (const name of EVENT_NAMES) rpc.on(name, (data: never) => this.emit(name, data));
     this.ready = new Promise((resolve, reject) => {
       rpc.on('ready', () => {
