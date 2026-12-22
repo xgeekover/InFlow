@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { app } from 'electron';
 import type { Events, PluginInfo, RequestName, Responses } from '../shared/ipc.ts';
-import { Channel } from '../shared/model.ts';
+import { Channel, Workflow } from '../shared/model.ts';
 import type { EngineProcess } from './engine-process.ts';
 import type { SecretVault } from './secret-vault.ts';
 
@@ -105,6 +105,31 @@ export async function runSelfCheck(engine: EngineProcess, vault: SecretVault, pl
   await check('workflow with files', async () => {
     const run = await finish(() => ask('workflow.start', { workflowId: 'smp-wf-daily', input: {} }));
     return `${run.summary!.steps.passed} steps`;
+  });
+  await check('workflow goes on after its process died', async () => {
+    const wait: Workflow = Workflow.parse({
+      id: 'self-check-wait',
+      name: 'Wait',
+      graph: {
+        nodes: [
+          { id: 's', kind: 'start', x: 0, y: 0, data: {} },
+          { id: 'd', kind: 'delay', x: 0, y: 0, data: { ms: 1500 } },
+          { id: 'e', kind: 'end', x: 0, y: 0, data: {} },
+        ],
+        edges: [
+          { id: '1', source: 's', target: 'd' },
+          { id: '2', source: 'd', target: 'e' },
+        ],
+      },
+    });
+    await ask('entity.save', { kind: 'workflows', value: wait });
+    const t0 = performance.now();
+    await finish(async () => {
+      const started = await ask('workflow.start', { workflowId: wait.id, input: {} });
+      setTimeout(() => engine.crash('runs'), 500);
+      return started;
+    });
+    return `finished after ${Math.round(performance.now() - t0)} ms`;
   });
   await check('load test', async () => {
     const run = await finish(() => ask('load.start', { loadTestId: 'smp-ld-mes', environmentId: null }));
