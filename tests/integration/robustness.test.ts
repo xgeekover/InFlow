@@ -4,6 +4,7 @@ import net, { type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocketServer } from 'ws';
 import { behavior, rule } from '../helpers/bench.ts';
 import { chain } from '../helpers/graph.ts';
 import { startWorkbench } from '../helpers/workbench.ts';
@@ -124,6 +125,27 @@ describe('connections', () => {
     expect(many.payload).toMatchObject({ rowCount: 500_000, truncated: true });
     expect((many.payload as { rows: unknown[] }).rows).toHaveLength(1000);
     await sql('execute', `DROP TABLE ${table}`);
+  });
+});
+
+describe('WebSocket', () => {
+  it('talks to a server that is not ours', async () => {
+    const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await new Promise<void>((r) => server.once('listening', () => r()));
+    cleanup.push(() => server.close());
+    const seen: (string | undefined)[] = [];
+    server.on('connection', (s, req) => {
+      seen.push(req.headers.authorization);
+      s.on('message', (d) => s.send(JSON.stringify({ echo: JSON.parse(d.toString()) })));
+    });
+    p = workerPool();
+    const e = await p.open({
+      protocol: 'websocket',
+      realConfig: { url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, token: { $secret: 'pw' } },
+    });
+    const r = await e.execute(request('request', { payload: { 상태: '완료' } }), within());
+    expect(r.payload).toEqual({ echo: { 상태: '완료' } });
+    expect(seen[0]).toMatch(/^Bearer /);
   });
 });
 
