@@ -1,0 +1,62 @@
+import mysql from 'mysql2/promise';
+import type { Config, ProtocolAdapter } from '../../core/port.ts';
+import { tlsOptions } from '../fields.ts';
+import { mariadbManifest } from './manifest.ts';
+import { DbEndpoint, type Driver, numberOf, positional } from './shared.ts';
+
+class MariadbDriver implements Driver {
+  private readonly pool: mysql.Pool;
+
+  constructor(config: Config) {
+    this.pool = mysql.createPool({
+      host: String(config.host),
+      port: Number(config.port),
+      database: String(config.database),
+      user: String(config.user),
+      password: String(config.password ?? ''),
+      connectionLimit: numberOf(config, 'poolSize', 8),
+      connectTimeout: numberOf(config, 'connectTimeoutMs', 5000),
+      supportBigNumbers: true,
+      dateStrings: false,
+      timezone: 'Z',
+      ...(config.tls ? { ssl: tlsOptions(config) } : {}),
+    });
+  }
+  async open() {
+    (await this.pool.getConnection()).release();
+  }
+  async close() {
+    await this.pool.end();
+  }
+  async run(
+    sql: string,
+    binds: unknown[] | Record<string, unknown>,
+    { maxRows, signal }: { maxRows: number; signal: AbortSignal },
+  ) {
+    const connection = await this.pool.getConnection();
+    let broken = false;
+    const cancel = () => {
+      broken = true;
+      connection.destroy();
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      const values = positional(binds) as string[];
+      // The prepared protocol does not accept every DDL statement, so it is used only when there are values.
+      const [r] = values.length > 0 ? await connection.execute(sql, values) : await connection.query(sql);
+      if (!Array.isArray(r)) return { rows: [], rowCount: (r as mysql.ResultSetHeader).affectedRows, truncated: false };
+      const rows = r as Record<string, unknown>[];
+      return { rows: rows.slice(0, maxRows), rowCount: rows.length, truncated: maxRows > 0 && rows.length > maxRows };
+    } catch (e) {
+      throw broken ? signal.reason : e;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      if (!broken) connection.release();
+    }
+  }
+}
+
+export const mariadbAdapter: ProtocolAdapter = {
+  manifest: mariadbManifest,
+  createClient: (config) => new DbEndpoint(new MariadbDriver(config)),
+};

@@ -1,0 +1,104 @@
+import type { Assertion, AssertionResult, Condition, ConditionGroup } from '../shared/model.ts';
+import { renderText, renderValue, type Scope, toText } from './template.ts';
+
+const NUMERIC = /^\s*-?\d+(\.\d+)?([eE][+-]?\d+)?\s*$/;
+
+function compareOrder(a: unknown, b: string): number | null {
+  if (a === undefined || a === null || toText(a) === '') return null;
+  const left = toText(a);
+  if (NUMERIC.test(left) && NUMERIC.test(b)) return Number(left) - Number(b);
+  const [da, db] = [Date.parse(left), Date.parse(b)];
+  if (!Number.isNaN(da) && !Number.isNaN(db)) return da - db;
+  return left < b ? -1 : left > b ? 1 : 0;
+}
+
+function equals(a: unknown, b: string): boolean {
+  if (a !== null && typeof a === 'object') {
+    try {
+      return canonical(a) === canonical(JSON.parse(b));
+    } catch {
+      return false;
+    }
+  }
+  const left = toText(a);
+  if (left === b) return true;
+  // 12 and "12.0" are the same quantity; "007" and "7" are not the same code.
+  return typeof a === 'number' && NUMERIC.test(b) && a === Number(b);
+}
+
+/** JSON with sorted keys, so property order does not matter. */
+export function canonical(value: unknown): string {
+  return JSON.stringify(value, (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v,
+  );
+}
+
+function safeRegExp(pattern: string): RegExp {
+  if (pattern.length > 500) throw new Error('Pattern is longer than 500 characters');
+  return new RegExp(pattern, 'u');
+}
+
+export function evaluateCondition(c: Condition, scope: Scope): { passed: boolean; actual: unknown; expected: string } {
+  // A bare path is the common case in forms, so braces are optional on the left.
+  const actual = c.left.includes('{{') ? renderValue(c.left, scope) : renderValue(`{{${c.left}}}`, scope);
+  const expected = renderText(c.right, scope);
+  const order = () => compareOrder(actual, expected);
+  const passed = (() => {
+    switch (c.op) {
+      case 'eq':
+        return equals(actual, expected);
+      case 'ne':
+        return !equals(actual, expected);
+      case 'gt':
+        return (order() ?? Number.NaN) > 0;
+      case 'gte':
+        return (order() ?? Number.NaN) >= 0;
+      case 'lt':
+        return (order() ?? Number.NaN) < 0;
+      case 'lte':
+        return (order() ?? Number.NaN) <= 0;
+      case 'contains':
+        return Array.isArray(actual) ? actual.some((v) => equals(v, expected)) : toText(actual).includes(expected);
+      case 'notContains':
+        return Array.isArray(actual) ? !actual.some((v) => equals(v, expected)) : !toText(actual).includes(expected);
+      case 'matches':
+        // Values are capped so that a slow pattern cannot stall the engine on a huge message.
+        return safeRegExp(expected).test(toText(actual).slice(0, 10_000));
+      case 'exists':
+        return actual !== undefined && actual !== null;
+      case 'notExists':
+        return actual === undefined || actual === null;
+      case 'in':
+        return expected
+          .split(',')
+          .map((v) => v.trim())
+          .some((v) => equals(actual, v));
+      case 'type':
+        return (Array.isArray(actual) ? 'array' : actual === null ? 'null' : typeof actual) === expected;
+    }
+  })();
+  return { passed, actual, expected };
+}
+
+export function evaluateGroup(group: ConditionGroup, scope: Scope): boolean {
+  if (group.items.length === 0) return true;
+  const test = (c: Condition) => evaluateCondition(c, scope).passed;
+  return group.all ? group.items.every(test) : group.items.some(test);
+}
+
+const clip = (s: string) => (s.length > 500 ? `${s.slice(0, 500)}…` : s);
+
+export function runAssertions(assertions: Assertion[], scope: Scope): AssertionResult[] {
+  return assertions.map((a) => {
+    const name = a.name || `${a.left} ${a.op} ${a.right}`.trim();
+    try {
+      const r = evaluateCondition(a, scope);
+      const actual = r.actual === undefined ? '(none)' : clip(toText(r.actual));
+      return { name, passed: r.passed, expected: clip(`${a.op} ${r.expected}`.trim()), actual };
+    } catch (e) {
+      return { name, passed: false, expected: clip(`${a.op} ${a.right}`), actual: `error: ${(e as Error).message}` };
+    }
+  });
+}
