@@ -153,6 +153,46 @@ test('unsaved work, language, theme and environment modes', async ({ desk: { pag
   await expect(page.getByTestId('nav-designer')).toHaveText('Scenarios');
 });
 
+test('a typed password is part of what is saved, and closing asks about unsaved work', async ({ dataDir }) => {
+  const { app, page } = await launch(dataDir);
+  await installSample(page);
+  await page.getByTestId('nav-systems').click();
+  await page.getByText('Result DB', { exact: true }).first().click();
+  await page
+    .getByRole('button', { name: /PostgreSQL/i })
+    .first()
+    .click();
+  // The only change is the password, and the next click after typing is Test.
+  await page
+    .getByLabel(/^비밀번호/)
+    .first()
+    .fill('typed-1');
+  await page.getByRole('button', { name: '연결 확인' }).first().click();
+  await expect(page.getByLabel(/^비밀번호/).first()).toHaveAttribute('placeholder', /저장/);
+  await page.getByLabel(/^이름/).first().fill('  DB channel  ');
+  await page
+    .getByLabel(/^비밀번호/)
+    .first()
+    .fill('typed-2');
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('저장했습니다').first()).toBeVisible();
+  await expect(page.getByText('저장 안 됨')).toBeHidden();
+
+  // 0 keeps the window, 1 closes it.
+  await app.evaluate(({ dialog }) => {
+    const answers = [0, 1];
+    dialog.showMessageBoxSync = () => answers.shift() ?? 1;
+  });
+  await page.getByLabel(/^이름/).first().fill('changed');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+  await page.waitForTimeout(500);
+  await expect(page.getByLabel(/^이름/).first()).toHaveValue('changed');
+  const closed = page.waitForEvent('close');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+  await closed;
+  await app.close().catch(() => {});
+});
+
 test('the window has no way out of the sandbox', async ({ dataDir }) => {
   const { app, page } = await launch(dataDir);
   const seen = await page.evaluate(async () => {

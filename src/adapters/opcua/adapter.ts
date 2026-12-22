@@ -244,6 +244,8 @@ class OpcUaSimulator implements Endpoint {
       });
     const server = new OPCUAServer({
       hostname: String(config.host),
+      // `hostname` is only the advertised name; without `host` the server listens on every interface.
+      host: String(config.host),
       port: Number(config.port),
       resourcePath: String(config.path || '/UA/Workbench'),
       nodeset_filename: [nodesets.standard],

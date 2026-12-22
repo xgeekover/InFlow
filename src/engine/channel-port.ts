@@ -1,5 +1,6 @@
-import type { AdapterManifest } from '../core/port.ts';
+import { type AdapterManifest, carriesHeaders } from '../core/port.ts';
 import type { Binding, Channel, FaultSpec, Side } from '../shared/model.ts';
+import { untilAborted } from './abort.ts';
 import type { JournalQuery } from './journal.ts';
 import type { EndpointHandle, ExecuteRequest, ExecuteResult } from './types.ts';
 
@@ -35,7 +36,7 @@ export class ChannelPort {
 
   async execute(actor: Side, request: ExecuteRequest, signal: AbortSignal): Promise<ExecuteResult> {
     if (actor === 'system' && this.binding === 'real') throw new RealSystemActs(this.channel.name);
-    return (await this.endpoint(actor)).execute(request, signal);
+    return (await untilAborted(this.endpoint(actor), signal)).execute(request, signal);
   }
 
   /** Which messages show what the system received, emitted, or was sent. */
@@ -50,7 +51,8 @@ export class ChannelPort {
   /** Whether messages arrive with a correlation ID. Without one, a wait cannot filter by it. */
   get correlates(): boolean {
     const { source } = this.channel.correlation;
-    return source === 'payload' || (source === 'header' && this.manifest.headers);
+    const config = this.binding === 'real' ? this.channel.realConfig : this.channel.virtualConfig;
+    return source === 'payload' || (source === 'header' && carriesHeaders(this.manifest, config));
   }
 
   /** Faults act on the simulated system when there is one, otherwise on our own connection. */

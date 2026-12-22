@@ -34,6 +34,8 @@ export interface AdapterManifest {
   sharedMedium: boolean;
   /** Messages carry headers, so the correlation ID can travel outside the payload. */
   headers: boolean;
+  /** Settings with which this protocol has no headers after all. */
+  headersExcept?: { key: string; value: string };
   /** `native` payloads (rows, OPC UA values) skip the byte codec. */
   payload: 'bytes' | 'native';
   /** `return`: a rule's reply is the return value of the request. `send`: it is a new message. */
@@ -97,6 +99,12 @@ export interface ProtocolAdapter {
   manifest: AdapterManifest;
   createClient(config: Config, ctx: EndpointContext): Endpoint;
   createSimulator?(config: Config, ctx: EndpointContext): Endpoint;
+}
+
+/** Whether a message on this connection can carry headers. */
+export function carriesHeaders(manifest: AdapterManifest, config: ConfigRecord | Config | null): boolean {
+  const except = manifest.headersExcept;
+  return manifest.headers && !(except && config?.[except.key] === except.value);
 }
 
 /** Checks a configuration against field definitions and fills in defaults. */

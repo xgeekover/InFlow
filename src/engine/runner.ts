@@ -20,6 +20,7 @@ import type {
 } from '../shared/model.ts';
 import { type ChannelPort, RealSystemActs } from './channel-port.ts';
 import type { Journal, JournalEntry } from './journal.ts';
+import { maskHeaders } from './masking.ts';
 import type { ExecuteResult } from './types.ts';
 
 export interface RunnerDeps {
@@ -58,6 +59,7 @@ interface Outcome {
 class StepFailed extends Error {}
 
 const SAMPLE = 20;
+const YIELD_MS = 20;
 
 /** Executes a scenario graph. It works only with ports, so it cannot tell protocols apart. */
 export class ScenarioRunner {
@@ -65,6 +67,7 @@ export class ScenarioRunner {
   private readonly index: GraphIndex;
   private failures = 0;
   private signal: AbortSignal;
+  private yielded = performance.now();
 
   constructor(deps: RunnerDeps) {
     this.deps = deps;
@@ -94,6 +97,7 @@ export class ScenarioRunner {
   private async runFrom(startId: string | undefined, branch: Branch, loopId: string | null): Promise<Stop> {
     let id = startId;
     while (id !== undefined) {
+      await this.breathe();
       this.signal.throwIfAborted();
       if (id === loopId) return { at: 'loop', id };
       const node = this.index.nodes.get(id)!;
@@ -127,6 +131,13 @@ export class ScenarioRunner {
     return { at: 'end' };
   }
 
+  /** Steps that never wait would otherwise keep timers, cancelling and other requests from running. */
+  private async breathe(): Promise<void> {
+    if (performance.now() - this.yielded < YIELD_MS) return;
+    await new Promise((resolve) => setImmediate(resolve));
+    this.yielded = performance.now();
+  }
+
   private async fork(node: NodeOf<'fork'>, branch: Branch, loopId: string | null): Promise<Stop> {
     const targets = this.index.next(node.id);
     await this.step(node, branch, async () => ({ message: `${targets.length} branches` }));
@@ -146,20 +157,15 @@ export class ScenarioRunner {
     let total = data.kind === 'count' ? data.count : data.maxIterations;
     await this.step(node, branch, async () => {
       if (data.kind === 'each') {
-        const list = renderValue(data.list, this.view(branch));
-        items = Array.isArray(list)
-          ? list
-          : toText(list)
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean);
-        total = Math.min(items.length, data.maxIterations);
+        items = listItems(renderValue(data.list, this.view(branch)), data.list);
+        total = items.length;
       }
       return { message: data.kind === 'while' ? 'while' : `${total}` };
     });
     const parallel = data.kind === 'while' ? 1 : Math.min(data.concurrency, Math.max(total, 1));
     let next = 0;
     let ended = false;
+    let satisfied = false;
     let failure: unknown = null;
     const worker = async () => {
       while (next < total && !ended && failure === null) {
@@ -173,7 +179,10 @@ export class ScenarioRunner {
           loop: { index, item: items ? items[index] : index },
           iteration: branch.iteration ? `${branch.iteration}.${index}` : `${index}`,
         };
-        if (data.kind === 'while' && !evaluateGroup(data.when, this.view(own))) return;
+        if (data.kind === 'while' && !evaluateGroup(data.when, this.view(own))) {
+          satisfied = true;
+          return;
+        }
         const stop = await this.runFrom(body, own, node.id);
         if (parallel === 1) branch.last = own.last;
         if (stop.at === 'end') ended = true;
@@ -187,6 +196,11 @@ export class ScenarioRunner {
       ),
     );
     if (failure) throw failure;
+    if (data.kind === 'while' && !ended && !satisfied) {
+      const own: Branch = { ...branch, loop: { index: total, item: total } };
+      if (evaluateGroup(data.when, this.view(own)))
+        await this.step(node, branch, async () => ({ error: `The condition still holds after ${total} iterations` }));
+    }
     return ended;
   }
 
@@ -272,7 +286,11 @@ export class ScenarioRunner {
         const view = this.view(branch);
         const payload = applyMapping(mapping, renderValue(node.data.input, view), view);
         branch.scope[node.data.saveAs] = payload;
-        return Promise.resolve({ data: { payload } });
+        const target = this.deps.defs.schemas.find((s) => s.id === mapping.targetSchemaId);
+        return Promise.resolve({
+          data: { payload: preview(payload) },
+          ...(target ? { assertions: [schemaAssertion(target, payload)] } : {}),
+        });
       }
       case 'set': {
         for (const [k, v] of Object.entries(node.data.values)) branch.scope[k] = renderValue(v, this.view(branch));
@@ -369,11 +387,13 @@ export class ScenarioRunner {
           ...(error === undefined ? {} : { error }),
           data: {
             request: { address: request.address, payload: preview(request.payload) },
-            response: result ? { ...result, payload: preview(result.payload) } : null,
+            response: result
+              ? { ...result, headers: maskHeaders(result.headers), payload: preview(result.payload) }
+              : null,
           },
         };
       }
-      if (pollUntil > 0) await this.sleep(data.poll.intervalMs);
+      if (pollUntil > 0) await this.sleep(Math.max(0, Math.min(data.poll.intervalMs, pollUntil - performance.now())));
       else {
         await this.sleep(delay);
         delay = Math.min(delay * data.retry.backoff, 600_000);
@@ -426,7 +446,17 @@ export class ScenarioRunner {
     };
     branch.last = saved;
     if (data.saveAs) branch.scope[data.saveAs] = saved;
-    const assertions = runAssertions(data.assertions, this.view(branch));
+    // Every message has to pass, not only the first; the result names the first one that does not.
+    const after = this.view(branch);
+    const perMessage = found.map((e) => {
+      const one = messageScope(e.message);
+      return runAssertions(data.assertions, { ...after, ...one, last: { ...saved, ...one } });
+    });
+    const assertions = data.assertions.map((_, i) => {
+      const bad = perMessage.findIndex((results) => !results[i]!.passed);
+      const shown = perMessage[Math.max(bad, 0)]![i]!;
+      return bad > 0 ? { ...shown, name: `${shown.name} (#${bad + 1})` } : shown;
+    });
     const schema = data.schemaId ? this.deps.defs.schemas.find((s) => s.id === data.schemaId) : undefined;
     if (schema) {
       const bad = found.map((e) => schemaAssertion(schema, e.message.payload)).find((a) => !a.passed);
@@ -453,10 +483,8 @@ export class ScenarioRunner {
       return this.deps.journal
         .entries({ channelId, ...port.observation(side) })
         .filter((e) => globMatch(address, e.message.address))
-        .map((e) => ({
-          key: key ? toText(getPath(e.message.payload, key)) : e.message.correlationId,
-          ts: e.message.ts,
-        }));
+        .map((e) => ({ key: keyOf(e.message, key), ts: e.message.ts }))
+        .sort((a, b) => a.ts - b.ts);
     };
     const compare = () =>
       checkIntegrity(
@@ -466,7 +494,7 @@ export class ScenarioRunner {
     // Comparing is O(n), so it runs a few times a second rather than on every batch.
     const deadline = performance.now() + data.timeoutMs;
     let result = compare();
-    while (result.missing.length > data.maxMissing && performance.now() < deadline) {
+    while ((result.sent === 0 || result.missing.length > data.maxMissing) && performance.now() < deadline) {
       await this.sleep(150);
       result = compare();
     }
@@ -479,6 +507,10 @@ export class ScenarioRunner {
     const latency = percentile(sorted, data.percentile);
     const assertions: AssertionResult[] = [
       { name: 'sent', passed: result.sent > 0, expected: '> 0', actual: `${result.sent}` },
+      // Messages that cannot be told apart cannot be checked, so they must not count as delivered.
+      ...(result.unkeyed > 0
+        ? [{ name: 'sent without a key', passed: false, expected: '0', actual: `${result.unkeyed}` }]
+        : []),
       {
         name: 'missing',
         passed: result.missing.length <= data.maxMissing,
@@ -520,6 +552,28 @@ export class ScenarioRunner {
       },
     };
   }
+}
+
+/** `orderNo` or `payload.orderNo` from the body, `headers.x` from the headers, or the correlation ID. */
+function keyOf(m: TraceMessage, key: string): string {
+  if (!key) return m.correlationId;
+  return toText(getPath(m.payload, key) ?? getPath(messageScope(m), key));
+}
+
+/** A JSON array, an array value, or text with commas. */
+function listItems(value: unknown, template: string): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (value === undefined || value === null) throw new Error(`The list does not exist: ${template}`);
+  if (typeof value === 'object') throw new Error(`Not a list: ${template}`);
+  const text = toText(value).trim();
+  if (text.startsWith('[')) {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) return parsed;
+  }
+  return text
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
 function messageScope(m: TraceMessage) {

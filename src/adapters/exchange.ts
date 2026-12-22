@@ -1,10 +1,17 @@
 /**
  * Request and reply over a stream that has no message IDs. Only one request is outstanding at a
- * time, so a reply can never be paired with the wrong request.
+ * time. When a request gives up, its reply may still arrive and would look like the answer to the
+ * next one, so the connection is renewed before that next request is sent.
  */
 export class Exchange<T> {
   private waiting: { resolve: (value: T) => void; reject: (e: Error) => void } | null = null;
   private tail: Promise<unknown> = Promise.resolve();
+  private stale = false;
+  private readonly renew: () => Promise<void>;
+
+  constructor(renew: () => Promise<void>) {
+    this.renew = renew;
+  }
 
   /** Returns true when the message was the awaited reply. */
   offer(message: T): boolean {
@@ -21,11 +28,17 @@ export class Exchange<T> {
   request(send: () => Promise<void>, signal: AbortSignal): Promise<T> {
     const run = async () => {
       signal.throwIfAborted();
+      if (this.stale) {
+        await this.renew();
+        this.stale = false;
+        signal.throwIfAborted();
+      }
       const reply = new Promise<T>((resolve, reject) => {
         this.waiting = { resolve, reject };
       });
       const onAbort = () => {
         this.waiting = null;
+        this.stale = true;
         rejectAborted(signal.reason);
       };
       let rejectAborted!: (e: unknown) => void;

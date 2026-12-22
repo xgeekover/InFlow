@@ -1,3 +1,4 @@
+import { COPY } from '../core/fault.ts';
 import type { Side, TraceMessage } from '../shared/model.ts';
 
 export interface JournalEntry {
@@ -31,12 +32,18 @@ export class Journal {
   private readonly buckets = new Map<string, Bucket>();
   private readonly listeners = new Set<() => void>();
   count = 0;
+  bytes = 0;
 
   add(messages: TraceMessage[]) {
     for (const message of messages) {
       this.count++;
       // Responses belong to the request step; only messages in their own right can be awaited.
-      if (message.phase === 'response' || message.status === 'dropped' || message.error) continue;
+      if (message.phase === 'response' || message.error) continue;
+      if (message.direction === 'out') {
+        // Counted once per send: a message lost on the way was still sent, and an injected copy was not.
+        if (message.faults.includes(COPY)) continue;
+      } else if (message.status === 'dropped') continue;
+      this.bytes += message.size;
       const key = `${message.channelId}|${message.side}|${message.direction}`;
       let bucket = this.buckets.get(key);
       if (!bucket) {

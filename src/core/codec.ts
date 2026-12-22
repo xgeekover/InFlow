@@ -1,3 +1,4 @@
+import iconv from 'iconv-lite';
 import type { Codec, MessageSchema } from '../shared/model.ts';
 import { decodeWithSchema, encodeWithSchema } from './schema.ts';
 
@@ -7,44 +8,41 @@ export interface MessageCodec {
   decode(bytes: Uint8Array): unknown;
 }
 
+/** Deeper messages are kept as text: walking them recursively would overflow the stack. */
+const MAX_DEPTH = 200;
+
 function toBuffer(text: string, encoding: Codec['encoding']): Buffer {
-  if (encoding === 'euc-kr') return encodeEucKr(text);
-  return Buffer.from(text, encoding);
+  if (encoding !== 'euc-kr' && encoding !== 'latin1') return Buffer.from(text, encoding);
+  // Korean systems that say EUC-KR send CP949, which holds every modern syllable.
+  const bytes = iconv.encode(text, encoding === 'euc-kr' ? 'cp949' : 'latin1');
+  if (toText(bytes, encoding) !== text) {
+    const lost = [...text].find(
+      (ch) => toText(iconv.encode(ch, encoding === 'euc-kr' ? 'cp949' : 'latin1'), encoding) !== ch,
+    );
+    throw new Error(`Character cannot be written in ${encoding.toUpperCase()}: ${lost}`);
+  }
+  return bytes;
 }
 
 function toText(bytes: Uint8Array, encoding: Codec['encoding']): string {
-  // TextDecoder knows EUC-KR; Buffer does not.
-  if (encoding === 'euc-kr') return new TextDecoder('euc-kr').decode(bytes);
-  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(encoding);
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return encoding === 'euc-kr' ? iconv.decode(buffer, 'cp949') : buffer.toString(encoding);
 }
 
-let eucKrTable: Map<string, number> | null = null;
-/** There is no built-in EUC-KR encoder, so the table is built once by decoding every code. */
-function encodeEucKr(text: string): Buffer {
-  if (!eucKrTable) {
-    eucKrTable = new Map();
-    const decoder = new TextDecoder('euc-kr');
-    const pair = new Uint8Array(2);
-    for (let hi = 0x81; hi <= 0xfe; hi++) {
-      for (let lo = 0x41; lo <= 0xfe; lo++) {
-        pair[0] = hi;
-        pair[1] = lo;
-        const ch = decoder.decode(pair);
-        if (ch.length === 1 && ch !== '\ufffd') eucKrTable.set(ch, (hi << 8) | lo);
-      }
-    }
+function tooDeep(value: unknown): boolean {
+  let level: unknown[] = [value];
+  for (let depth = 0; depth <= MAX_DEPTH; depth++) {
+    level = level.flatMap((v) => (v !== null && typeof v === 'object' ? Object.values(v) : []));
+    if (level.length === 0) return false;
   }
-  const out: number[] = [];
-  for (const ch of text) {
-    const code = ch.codePointAt(0)!;
-    if (code < 0x80) out.push(code);
-    else {
-      const pair = eucKrTable.get(ch);
-      if (pair === undefined) throw new Error(`Character cannot be written in EUC-KR: ${ch}`);
-      out.push(pair >> 8, pair & 0xff);
-    }
-  }
-  return Buffer.from(out);
+  return true;
+}
+function parseJson(text: string): unknown {
+  // Counting brackets is cheap and rules out nearly every message without walking it.
+  if ((text.match(/[[{]/g)?.length ?? 0) <= MAX_DEPTH) return JSON.parse(text);
+  const value = JSON.parse(text);
+  if (tooDeep(value)) throw new Error('The message is nested too deeply');
+  return value;
 }
 
 export function createCodec(codec: Codec, schemas: MessageSchema[]): MessageCodec {
@@ -89,7 +87,7 @@ export function createCodec(codec: Codec, schemas: MessageSchema[]): MessageCode
       const text = toText(b, codec.encoding);
       if (text === '') return null;
       try {
-        return JSON.parse(text);
+        return parseJson(text);
       } catch {
         return text;
       }

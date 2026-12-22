@@ -16,6 +16,8 @@ export interface GraphIssue {
     | 'cycle'
     | 'forkNoJoin'
     | 'forkSplitJoin'
+    | 'sharedJoin'
+    | 'reservedName'
     | 'strayJoin'
     | 'loopNoReturn'
     | 'missingRef'
@@ -44,6 +46,22 @@ export const OUTPUTS: Record<FlowNode['kind'], string[]> = {
   join: ['out'],
   loop: ['body', 'done'],
 };
+
+/** Names a check uses for the last result. A variable with the same name would never be seen. */
+export const RESERVED = new Set([
+  'last',
+  'payload',
+  'status',
+  'headers',
+  'durationMs',
+  'count',
+  'address',
+  'operation',
+  'env',
+  'run',
+  'loop',
+  'correlationId',
+]);
 
 export class GraphIndex {
   readonly nodes: Map<string, FlowNode>;
@@ -113,6 +131,19 @@ export function validateGraph(graph: FlowGraph): GraphIssue[] {
     into.ends ||= from.ends;
   };
 
+  const joinOwner = new Map<string, string>();
+  /** Follows one output. One that leads nowhere ends the scenario, which inside a loop is never meant. */
+  const follow = (from: string, handle: string, openLoops: string[]): Reach => {
+    const to = index.next(from, handle)[0];
+    if (to === undefined && (openLoops.length > 0 || index.nodes.get(from)!.kind === 'condition'))
+      issues.push({
+        nodeId: from,
+        severity: openLoops.length > 0 ? 'error' : 'warning',
+        code: 'missingOutput',
+        detail: handle,
+      });
+    return walk(to, openLoops);
+  };
   const walk = (id: string | undefined, openLoops: string[]): Reach => {
     if (id === undefined) return { ...empty(), ends: true };
     if (openLoops.includes(id)) return { ...empty(), loops: new Set([id]) };
@@ -133,14 +164,14 @@ export function validateGraph(graph: FlowGraph): GraphIssue[] {
     const reach = empty();
     if (node.kind === 'end') reach.ends = true;
     else if (node.kind === 'condition') {
-      merge(reach, walk(index.next(id, 'true')[0], openLoops));
-      merge(reach, walk(index.next(id, 'false')[0], openLoops));
+      merge(reach, follow(id, 'true', openLoops));
+      merge(reach, follow(id, 'false', openLoops));
     } else if (node.kind === 'loop') {
       const body = walk(index.next(id, 'body')[0], [...openLoops, id]);
       if (!body.loops.has(id) || body.joins.size > 0)
         issues.push({ nodeId: id, severity: 'error', code: 'loopNoReturn' });
       for (const l of body.loops) if (l !== id) issues.push({ nodeId: id, severity: 'error', code: 'loopNoReturn' });
-      merge(reach, walk(index.next(id, 'done')[0], openLoops));
+      merge(reach, follow(id, 'done', openLoops));
     } else if (node.kind === 'fork') {
       const joins = new Set<string>();
       let stopped = false;
@@ -157,9 +188,13 @@ export function validateGraph(graph: FlowGraph): GraphIssue[] {
         if (openLoops.length > 0) issues.push({ nodeId: id, severity: 'error', code: 'forkNoJoin' });
       } else {
         if (stopped) issues.push({ nodeId: id, severity: 'warning', code: 'forkNoJoin' });
-        merge(reach, walk(index.next([...joins][0]!)[0], openLoops));
+        const join = [...joins][0]!;
+        // The steps after a join run once for the fork it closes, so a second fork would run them again.
+        if ((joinOwner.get(join) ?? id) !== id) issues.push({ nodeId: join, severity: 'error', code: 'sharedJoin' });
+        joinOwner.set(join, id);
+        merge(reach, follow(join, 'out', openLoops));
       }
-    } else merge(reach, walk(index.next(id)[0], openLoops));
+    } else merge(reach, follow(id, 'out', openLoops));
     active.delete(id);
     memo.set(key, reach);
     return reach;
@@ -227,7 +262,11 @@ export function validateScenario(
     if (binding === 'virtual' && manifest.simulator === 'none') add(nodeId, 'notObservable', found.channel.name);
   };
 
+  for (const name of Object.keys(scenario.variables))
+    if (RESERVED.has(name)) issues.push({ nodeId: null, severity: 'error', code: 'reservedName', detail: name });
   for (const n of scenario.graph.nodes) {
+    const names = n.kind === 'set' ? Object.keys(n.data.values) : 'saveAs' in n.data ? [n.data.saveAs] : [];
+    for (const name of names) if (RESERVED.has(name)) add(n.id, 'reservedName', name);
     if (n.kind === 'action') {
       const found = checkChannel(n.id, n.data.channelId);
       if (!found) continue;

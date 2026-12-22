@@ -54,6 +54,13 @@ export function toText(value: unknown): string {
   return typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
 
+/** Paths in a template that lead nowhere. */
+export function unknownPaths(template: string, scope: Scope): string[] {
+  return [...template.matchAll(TOKEN)]
+    .map((m) => m[1]!)
+    .filter((token) => !token.startsWith('$') && getPath(scope, token) === undefined);
+}
+
 /** Resolves to text. A missing value becomes an empty string. */
 export function renderText(template: string, scope: Scope): string {
   return template.replace(TOKEN, (_, token: string) => toText(evaluate(token, scope)));

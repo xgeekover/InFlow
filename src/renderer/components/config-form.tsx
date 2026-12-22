@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocale } from '@/i18n/index.tsx';
 import { call } from '@/lib/api.ts';
 import { useErrorText } from '@/lib/queries.ts';
@@ -81,6 +81,10 @@ export function ConfigForm({
   );
 }
 
+let storing: Promise<void> = Promise.resolve();
+/** Leaving the password box by clicking Save or Test starts storing it; those have to wait for that. */
+export const secretsStored = () => storing;
+
 /** The value goes straight to the vault; the form only ever holds a reference to it. */
 export function SecretInput({
   id,
@@ -98,16 +102,23 @@ export function SecretInput({
   const [text, setText] = useState('');
   const { data: status } = useQuery({ queryKey: ['secret-status'], queryFn: () => call('secret.status', null) });
   const saved = value !== null && typeof value === 'object' ? (value as { $secret: string }).$secret : null;
-  const store = async () => {
-    if (text === '') return;
+  // The form may change while the password is being stored, and those changes must survive.
+  const report = useRef(onChange);
+  useEffect(() => {
+    report.current = onChange;
+  });
+  const save = async () => {
     try {
       // Always a new reference, so an unsaved form cannot change what is stored for the saved one.
       const { id: ref } = await call('secret.save', { id: null, label, value: text });
       setText('');
-      onChange({ $secret: ref });
+      report.current({ $secret: ref });
     } catch (e) {
       toast('bad', errorText(e));
     }
+  };
+  const store = () => {
+    if (text !== '') storing = save();
   };
   return (
     <>
@@ -119,7 +130,7 @@ export function SecretInput({
         placeholder={saved ? t.systems.secretSaved : t.systems.secretEmpty}
         onChange={(e) => setText(e.target.value)}
         onBlur={store}
-        onKeyDown={(e) => e.key === 'Enter' && void store()}
+        onKeyDown={(e) => e.key === 'Enter' && store()}
       />
       {status?.protection === 'memory' && saved && <p className="text-warn text-xs">{t.systems.secretMemory}</p>}
     </>

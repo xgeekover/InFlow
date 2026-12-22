@@ -237,6 +237,8 @@ const en: Locale = {
     cycle: 'Goes back without a loop node',
     forkNoJoin: 'The parallel branches never join',
     forkSplitJoin: 'The parallel branches go to different joins',
+    sharedJoin: 'Two parallel splits use this join. Give each its own',
+    reservedName: 'This variable name is used by the app. Choose another',
     strayJoin: 'A join without a parallel start',
     loopNoReturn: 'The loop body does not come back to the loop',
     missingRef: 'The chosen item does not exist',

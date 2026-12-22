@@ -50,6 +50,14 @@ function Shell() {
   const host = useStore((s) => s.host);
   const running = useStore((s) => s.run?.status === 'running');
   const pending = useStore((s) => s.pending);
+  useEffect(() => {
+    // The main process turns this into a question before the window closes.
+    const ask = (e: BeforeUnloadEvent) => {
+      if (useStore.getState().guard?.()) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, []);
   const Current = PAGES[page][1];
   return (
     <div className="flex h-full">

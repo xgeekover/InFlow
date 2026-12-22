@@ -27,6 +27,14 @@ import { WorkerEndpoint } from './worker-endpoint.ts';
 
 const LIVE_LIMIT = 500;
 const PROBE = '#test';
+const LIVE_PAYLOAD = 4000;
+
+/** The live list is only looked at, so large bodies are cut before they are kept. */
+function shortened(m: TraceMessage): TraceMessage {
+  if (m.size <= LIVE_PAYLOAD) return m;
+  const text = typeof m.payload === 'string' ? m.payload : JSON.stringify(m.payload);
+  return { ...m, payload: `${text.slice(0, LIVE_PAYLOAD)}… (${m.size})` };
+}
 
 export interface WorkbenchDeps {
   storage: StorageClient;
@@ -61,7 +69,7 @@ export class Workbench {
         const mine = session ? messages.filter((m) => session.uses(m.channelId)) : [];
         if (mine.length > 0) session!.onTrace(mine);
         if (mine.length < messages.length) {
-          this.live.push(...messages.filter((m) => !m.runId && !m.channelId.endsWith(PROBE)));
+          this.live.push(...messages.filter((m) => !m.runId && !m.channelId.endsWith(PROBE)).map(shortened));
           if (this.live.length > LIVE_LIMIT) this.live.splice(0, this.live.length - LIVE_LIMIT);
         }
       },

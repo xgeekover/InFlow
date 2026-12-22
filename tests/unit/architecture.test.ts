@@ -47,7 +47,7 @@ describe('dependency direction', () => {
       .flatMap((f) =>
         [...f.text.matchAll(/from '([^.'][^']*)'/g)]
           .map((m) => m[1]!)
-          .filter((m) => !m.startsWith('node:') && m !== 'zod')
+          .filter((m) => !m.startsWith('node:') && !['zod', 'iconv-lite'].includes(m))
           .map((m) => `${f.name} → ${m}`),
       );
     expect(bad).toEqual([]);

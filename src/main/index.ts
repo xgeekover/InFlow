@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, Menu, net, protocol, session } from 'electron';
+import { app, BrowserWindow, dialog, Menu, net, protocol, session } from 'electron';
 import { EngineProcess } from './engine-process.ts';
 import { registerIpc } from './ipc.ts';
 import { SecretVault } from './secret-vault.ts';
@@ -71,7 +71,8 @@ async function start() {
     if (process.platform !== 'darwin') app.quit();
   });
   let stopped = false;
-  app.on('before-quit', (event) => {
+  // Not `before-quit`: the user may still decide to stay because of unsaved changes.
+  app.on('will-quit', (event) => {
     if (stopped) return;
     // Connections are closed and results are written before the app goes away.
     event.preventDefault();
@@ -135,5 +136,17 @@ function createWindow() {
     },
   });
   window.once('ready-to-show', () => window.show());
+  window.webContents.on('will-prevent-unload', (event) => {
+    const ko = app.getLocale().startsWith('ko');
+    const choice = dialog.showMessageBoxSync(window, {
+      type: 'warning',
+      message: ko ? '저장하지 않은 변경이 있습니다.' : 'You have unsaved changes.',
+      buttons: ko ? ['계속 편집', '버리고 닫기'] : ['Keep editing', 'Discard and close'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    // Here preventing the event means closing anyway.
+    if (choice === 1) event.preventDefault();
+  });
   void window.loadURL(DEV_URL ?? `${ORIGIN}/index.html`);
 }

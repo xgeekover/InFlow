@@ -37,6 +37,10 @@ export class FrameReader {
   private readonly kind: Framing;
   private readonly fixed: number;
   private buffer: Buffer = Buffer.alloc(0);
+  /** Memory behind `buffer`; it doubles, so a long message in small pieces is not copied every time. */
+  private store: Buffer = this.buffer;
+  /** Up to here the start of the buffer is known to hold no end of a message. */
+  private searched = 0;
 
   constructor(kind: Framing, fixed: number) {
     if (kind === 'fixed' && !(fixed > 0)) throw new Error('Fixed framing needs a length');
@@ -46,7 +50,7 @@ export class FrameReader {
 
   push(chunk: Buffer): Buffer[] {
     if (this.kind === 'none') return [chunk];
-    this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
+    this.append(chunk);
     const out: Buffer[] = [];
     let at = 0;
     for (;;) {
@@ -55,9 +59,32 @@ export class FrameReader {
       out.push(next.body);
       at = next.end;
     }
-    this.buffer = this.buffer.subarray(at);
+    if (at > 0) {
+      // The messages handed out still point into the old memory.
+      this.buffer = Buffer.from(this.buffer.subarray(at));
+      this.store = this.buffer;
+      this.searched = 0;
+    }
     if (this.buffer.length > MAX_FRAME) throw new Error('Message is larger than 64 MB');
     return out;
+  }
+
+  private append(chunk: Buffer) {
+    const used = this.buffer.length;
+    if (used + chunk.length > this.store.length) {
+      const larger = Buffer.allocUnsafe(Math.max(1024, (used + chunk.length) * 2));
+      this.buffer.copy(larger);
+      this.store = larger;
+    }
+    chunk.copy(this.store, used);
+    this.buffer = this.store.subarray(0, used + chunk.length);
+  }
+
+  /** Finds the end of a message without looking twice at what an earlier chunk already ruled out. */
+  private find(mark: number | string, from: number): number {
+    const found = this.buffer.indexOf(mark, Math.max(from, this.searched));
+    if (found < 0) this.searched = Math.max(0, this.buffer.length - 1);
+    return found;
   }
 
   private take(at: number): { body: Buffer; end: number } | null {
@@ -65,12 +92,12 @@ export class FrameReader {
     switch (this.kind) {
       case 'newline':
       case 'crlf': {
-        const end = this.kind === 'newline' ? b.indexOf(LF, at) : b.indexOf('\r\n', at);
+        const end = this.kind === 'newline' ? this.find(LF, at) : this.find('\r\n', at);
         return end < 0 ? null : { body: b.subarray(at, end), end: end + (this.kind === 'newline' ? 1 : 2) };
       }
       case 'stx-etx': {
         const start = b.indexOf(STX, at);
-        const end = start < 0 ? -1 : b.indexOf(ETX, start + 1);
+        const end = start < 0 ? -1 : this.find(ETX, start + 1);
         return end < 0 ? null : { body: b.subarray(start + 1, end), end: end + 1 };
       }
       case 'length-2':

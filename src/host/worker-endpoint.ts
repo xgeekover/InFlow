@@ -6,6 +6,7 @@ import { Rpc } from '../shared/rpc.ts';
 import { workerUrl } from './worker-path.ts';
 
 const CLOSE_TIMEOUT = 5000;
+const FAULT_TIMEOUT = 5000;
 
 /** The host's side of an endpoint that lives in a Worker. */
 export class WorkerEndpoint implements EndpointHandle {
@@ -72,9 +73,9 @@ export class WorkerEndpoint implements EndpointHandle {
     return this.live.call('execute', request, signal);
   }
   async injectFault(spec: FaultSpec): Promise<void> {
-    await this.live.call('injectFault', spec);
+    await this.live.call('injectFault', spec, AbortSignal.timeout(FAULT_TIMEOUT));
   }
   async clearFaults(): Promise<void> {
-    await this.live.call('clearFaults');
+    await this.live.call('clearFaults', null, AbortSignal.timeout(FAULT_TIMEOUT));
   }
 }

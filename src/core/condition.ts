@@ -1,14 +1,19 @@
 import type { Assertion, AssertionResult, Condition, ConditionGroup } from '../shared/model.ts';
-import { renderText, renderValue, type Scope, toText } from './template.ts';
+import { matchesPattern } from './regex.ts';
+import { renderText, renderValue, type Scope, toText, unknownPaths } from './template.ts';
 
+/** `Date.parse` accepts codes such as "A-05", so only text that looks like a date is compared as one. */
+const DATE = /^\s*\d{4}-\d{2}(-\d{2}|$)/;
 const NUMERIC = /^\s*-?\d+(\.\d+)?([eE][+-]?\d+)?\s*$/;
 
 function compareOrder(a: unknown, b: string): number | null {
   if (a === undefined || a === null || toText(a) === '') return null;
   const left = toText(a);
   if (NUMERIC.test(left) && NUMERIC.test(b)) return Number(left) - Number(b);
-  const [da, db] = [Date.parse(left), Date.parse(b)];
-  if (!Number.isNaN(da) && !Number.isNaN(db)) return da - db;
+  if (DATE.test(left) && DATE.test(b)) {
+    const [da, db] = [Date.parse(left), Date.parse(b)];
+    if (!Number.isNaN(da) && !Number.isNaN(db)) return da - db;
+  }
   return left < b ? -1 : left > b ? 1 : 0;
 }
 
@@ -35,14 +40,13 @@ export function canonical(value: unknown): string {
   );
 }
 
-function safeRegExp(pattern: string): RegExp {
-  if (pattern.length > 500) throw new Error('Pattern is longer than 500 characters');
-  return new RegExp(pattern, 'u');
-}
-
 export function evaluateCondition(c: Condition, scope: Scope): { passed: boolean; actual: unknown; expected: string } {
   // A bare path is the common case in forms, so braces are optional on the left.
   const actual = c.left.includes('{{') ? renderValue(c.left, scope) : renderValue(`{{${c.left}}}`, scope);
+  // Comparing with a value that does not exist would let a misspelled name pass as an empty text.
+  const unknown = unknownPaths(c.right, scope);
+  if (unknown.length > 0 && c.op !== 'exists' && c.op !== 'notExists')
+    return { passed: false, actual, expected: `${c.right} (unknown: ${unknown.join(', ')})` };
   const expected = renderText(c.right, scope);
   const order = () => compareOrder(actual, expected);
   const passed = (() => {
@@ -64,8 +68,7 @@ export function evaluateCondition(c: Condition, scope: Scope): { passed: boolean
       case 'notContains':
         return Array.isArray(actual) ? !actual.some((v) => equals(v, expected)) : !toText(actual).includes(expected);
       case 'matches':
-        // Values are capped so that a slow pattern cannot stall the engine on a huge message.
-        return safeRegExp(expected).test(toText(actual).slice(0, 10_000));
+        return matchesPattern(expected, toText(actual));
       case 'exists':
         return actual !== undefined && actual !== null;
       case 'notExists':

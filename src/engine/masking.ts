@@ -1,5 +1,10 @@
-const SENSITIVE_HEADER =
+export const SENSITIVE_HEADER =
   /^(authorization|proxy-authorization|cookie|set-cookie|.*(api[-_]?key|token|secret|password).*)$/i;
+
+/** Hides the values of headers that carry credentials. */
+export function maskHeaders(headers: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, SENSITIVE_HEADER.test(k) ? '***' : v]));
+}
 
 /** Removes credentials from anything that leaves the endpoint: traces, errors, results. */
 export class Masker {
@@ -13,6 +18,10 @@ export class Masker {
     let out = value;
     for (const s of this.secrets) out = out.replaceAll(s, '***');
     return out;
+  }
+  /** Hides stored secrets only, so that a later step can still use a cookie or token it was given. */
+  secretsIn(headers: Record<string, string>): Record<string, string> {
+    return Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, this.text(v)]));
   }
   headers(headers: Record<string, string>): Record<string, string> {
     return Object.fromEntries(

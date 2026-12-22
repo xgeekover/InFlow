@@ -40,6 +40,7 @@ import { Welcome } from '@/components/welcome.tsx';
 import { useLocale } from '@/i18n/index.tsx';
 import { ApiError, call } from '@/lib/api.ts';
 import { type Defs, useDefinitions } from '@/lib/definitions.ts';
+import { fingerprint } from '@/lib/draft.ts';
 import { useEntities, useErrorText, useSave, useSettings } from '@/lib/queries.ts';
 import { claimRun, leave, toast, useStore } from '@/lib/store.ts';
 import { cn, duration, newId } from '@/lib/utils.ts';
@@ -170,7 +171,7 @@ function Editor({
   const lastChannel = useRef<string | null>(null);
   const detail = useDetail(defs);
 
-  const dirty = useMemo(() => JSON.stringify(scenario) !== JSON.stringify(saved), [scenario, saved]);
+  const dirty = useMemo(() => fingerprint(scenario) !== fingerprint(saved), [scenario, saved]);
   useEffect(() => {
     useStore.setState({ guard: () => dirty });
     return () => useStore.setState({ guard: null });

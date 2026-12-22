@@ -1,0 +1,348 @@
+import { describe, expect, it } from 'vitest';
+import { createCodec } from '../../src/core/codec.ts';
+import { evaluateCondition, runAssertions } from '../../src/core/condition.ts';
+import { corruptPayload } from '../../src/core/fault.ts';
+import { validateGraph, validateScenario } from '../../src/core/graph.ts';
+import { matchesPattern } from '../../src/core/regex.ts';
+import { decodeWithSchema, validateMessage } from '../../src/core/schema.ts';
+import { Condition, type Definitions, FaultSpec, MessageSchema } from '../../src/shared/model.ts';
+import { behavior, bench, rule } from '../helpers/bench.ts';
+import { drumNetwork, pigeonPost } from '../helpers/fake-protocol.ts';
+import { chain, graph, scenario } from '../helpers/graph.ts';
+
+/** A test tool must not say "passed" when nothing was checked. Every case here once did, or could have. */
+const check = (left: string, op: string, right: string, scope: Record<string, unknown>) =>
+  evaluateCondition(Condition.parse({ left, op, right }), scope).passed;
+const codes = (g: Parameters<typeof validateGraph>[0]) => validateGraph(g).map((i) => `${i.severity}:${i.code}`);
+const defs: Definitions = { systems: [], channels: [], schemas: [], interfaces: [], mappings: [] };
+const echo = rule('', [{ type: 'reply', status: '200', payload: '{"echo":{{request.payload}}}' }]);
+const run = (
+  channels: Parameters<typeof bench>[0]['channels'],
+  s: Parameters<typeof bench>[1],
+  o: Partial<Parameters<typeof bench>[0]> = {},
+  onSession?: Parameters<typeof bench>[2],
+) => bench({ adapters: [pigeonPost(), drumNetwork()], channels, ...o }, s, onSession);
+const pigeon = { id: 'mes', protocol: 'pigeon', ...behavior(echo) };
+const drum = { id: 'bus', protocol: 'drum' };
+
+describe('conditions', () => {
+  it('fails when the value to compare with does not exist', () => {
+    expect(check('order.qty', 'eq', '{{oder.qty}}', { order: {} })).toBe(false);
+    expect(check('order.name', 'contains', '{{typo}}', { order: { name: 'A' } })).toBe(false);
+    const [r] = runAssertions([{ name: '', left: 'a', op: 'ne', right: '{{b}}' }], { a: 1 });
+    expect(r).toMatchObject({ passed: false });
+    expect(r!.expected).toContain('unknown: b');
+  });
+  it('compares codes as text and dates as dates', () => {
+    expect(check('a', 'gt', 'B-01', { a: 'A-05' })).toBe(false);
+    expect(check('a', 'lt', '2026-01-10', { a: '2026-01-09T23:00:00Z' })).toBe(true);
+  });
+  it('stops a pattern that would take minutes', () => {
+    const t0 = performance.now();
+    expect(() => matchesPattern('^(a+)+$', `${'a'.repeat(40)}!`)).toThrow(/too long/);
+    expect(() => matchesPattern('^(a|aa)+$', `${'a'.repeat(60)}!`)).toThrow(/too long/);
+    expect(performance.now() - t0).toBeLessThan(1500);
+    expect(matchesPattern('^WO-\\d{4}$', 'WO-1234')).toBe(true);
+    expect(matchesPattern('^(A|B)\\d+$', 'C1')).toBe(false);
+  });
+});
+
+describe('messages', () => {
+  const fixed = MessageSchema.parse({
+    id: 's',
+    name: 's',
+    format: 'fixed',
+    fields: [
+      { path: 'code', type: 'string', length: 4 },
+      { path: 'qty', type: 'integer', length: 4, required: true },
+    ],
+  });
+  it('notices a fixed-length message that is too short or too long', () => {
+    expect(validateMessage(fixed, decodeWithSchema(fixed, 'AB  0012'))).toEqual([]);
+    expect(validateMessage(fixed, decodeWithSchema(fixed, 'AB  00'))).toEqual(['qty: required']);
+    expect(validateMessage(fixed, decodeWithSchema(fixed, 'AB'))).toEqual(['qty: required']);
+    expect(validateMessage(fixed, decodeWithSchema(fixed, 'AB  0012XYZ'))[0]).toContain('XYZ');
+    expect(validateMessage(fixed, 'not decoded')[0]).toContain('not structured');
+  });
+  it('notices extra columns', () => {
+    const csv = MessageSchema.parse({ ...fixed, format: 'delimited', delimiter: '|' });
+    expect(validateMessage(csv, decodeWithSchema(csv, 'A|1'))).toEqual([]);
+    expect(validateMessage(csv, decodeWithSchema(csv, 'A|1|2'))[0]).toContain('2');
+  });
+  it('writes every Korean syllable, and refuses what a character set cannot hold', () => {
+    const codec = (encoding: 'euc-kr' | 'latin1') => createCodec({ format: 'text', schemaId: null, encoding }, []);
+    for (const text of ['가나다 ABC', '뷁똠방각하 펲시콜라', '힣'])
+      expect(codec('euc-kr').decode(codec('euc-kr').encode(text))).toBe(text);
+    expect(() => codec('euc-kr').encode('café 😀')).toThrow(/EUC-KR/);
+    expect(codec('latin1').encode('é')).toEqual(Buffer.from([0xe9]));
+    expect(() => codec('latin1').encode('작업')).toThrow(/LATIN1/);
+  });
+  it('keeps absurdly nested JSON as text', () => {
+    const codec = createCodec({ format: 'json', schemaId: null, encoding: 'utf8' }, []);
+    expect(typeof codec.decode(Buffer.from('['.repeat(100_000) + ']'.repeat(100_000)))).toBe('string');
+    const wide = JSON.stringify(Array.from({ length: 1000 }, (_, i) => ({ i })));
+    expect(codec.decode(Buffer.from(wide))).toHaveLength(1000);
+  });
+  it('corrupts hex into other hex', () => {
+    for (const corruptMode of ['truncate', 'garble'] as const) {
+      const out = corruptPayload('02 41 42 43 03 00', [FaultSpec.parse({ kind: 'corrupt', corruptMode })], true);
+      expect(out).toMatch(/^([0-9A-F]{2})+$/);
+      expect(out).not.toBe('024142430300');
+    }
+  });
+});
+
+describe('graphs', () => {
+  it('refuses a path that leads nowhere inside a loop, and warns about it elsewhere', () => {
+    const inLoop = graph({ s: ['start'], l: ['loop'], c: ['condition'], a: ['set'], e: ['end'] }, [
+      's>l',
+      'l:body>c',
+      'c:true>a',
+      'a>l',
+      'l:done>e',
+    ]);
+    expect(codes(inLoop)).toContain('error:missingOutput');
+    const outside = graph({ s: ['start'], c: ['condition'], e: ['end'] }, ['s>c', 'c:true>e']);
+    expect(codes(outside)).toEqual(['warning:missingOutput']);
+  });
+  it('refuses two forks that share a join', () => {
+    const g = graph(
+      { s: ['start'], f: ['fork'], g: ['fork'], a: ['set'], b: ['set'], c: ['set'], j: ['join'], e: ['end'] },
+      ['s>f', 'f>g', 'f>c', 'g>a', 'g>b', 'a>j', 'b>j', 'c>j', 'j>e'],
+    );
+    expect(codes(g)).toContain('error:sharedJoin');
+  });
+  it('refuses variable names that a check would never see', () => {
+    const s = scenario(chain({ a: ['set', { values: { status: 'x' } }] }), { variables: { count: '1' } });
+    const found = validateScenario(s, defs, null, []).filter((i) => i.code === 'reservedName');
+    expect(found.map((i) => i.detail).sort()).toEqual(['count', 'status']);
+  });
+});
+
+describe('runs', () => {
+  const each = (list: string) =>
+    scenario(
+      graph({ s: ['start'], l: ['loop', { kind: 'each', list }], b: ['set'], e: ['end'] }, [
+        's>l',
+        'l:body>b',
+        'b>l',
+        'l:done>e',
+      ]),
+    );
+  it('goes through every item of a list, and fails when there is no list', async () => {
+    expect((await run([], each('1,'.repeat(1500)))).of('b')).toHaveLength(1500);
+    expect((await run([], each('["A,1","B"]'))).of('b')).toHaveLength(2);
+    expect((await run([], each('{{last.payload.items}}'))).status).toBe('failed');
+  });
+  it('fails when a while loop runs into its limit', async () => {
+    const make = (when: object) =>
+      scenario(
+        graph({ s: ['start'], l: ['loop', { kind: 'while', maxIterations: 5, when }], b: ['set'], e: ['end'] }, [
+          's>l',
+          'l:body>b',
+          'b>l',
+          'l:done>e',
+        ]),
+        { variables: { go: '1' } },
+      );
+    const endless = await run([], make({ items: [{ left: 'go', op: 'eq', right: '1' }] }));
+    expect(endless.status).toBe('failed');
+    expect(endless.of('b')).toHaveLength(5);
+    expect((await run([], make({ items: [{ left: 'loop.index', op: 'lt', right: '5' }] }))).status).toBe('passed');
+  });
+  it('can be cancelled in the middle of steps that never wait', async () => {
+    const t0 = performance.now();
+    const s = scenario(
+      graph({ s: ['start'], l: ['loop', { count: 1_000_000 }], b: ['set'], e: ['end'] }, [
+        's>l',
+        'l:body>b',
+        'b>l',
+        'l:done>e',
+      ]),
+    );
+    const r = await run([], s, {}, (session) => setTimeout(() => session.cancel(), 100));
+    expect(r.status).toBe('cancelled');
+    expect(performance.now() - t0).toBeLessThan(5000);
+  });
+  it('checks every message of a wait, not only the first', async () => {
+    const send = (qty: number): ['action', Record<string, unknown>] => [
+      'action',
+      { channelId: 'bus', operation: 'push', address: 't', payload: `{"qty":${qty}}` },
+    ];
+    const r = await run(
+      [drum],
+      scenario(
+        chain({
+          a: send(1),
+          b: send(1),
+          c: send(9),
+          w: [
+            'expect',
+            {
+              channelId: 'bus',
+              count: 3,
+              timeoutMs: 1000,
+              matchCorrelation: false,
+              assertions: [{ left: 'payload.qty', op: 'eq', right: '1' }],
+            },
+          ],
+        }),
+      ),
+    );
+    expect(r.status).toBe('failed');
+    expect(r.of('w').at(-1)!.message).toContain('#3');
+  });
+  it('checks a mapped message against its target schema', async () => {
+    const schemas = [
+      { id: 't', name: 't', format: 'json', fields: [{ path: 'orderNo', type: 'string', required: true }] },
+    ];
+    const mappings = [{ id: 'm', name: 'm', targetSchemaId: 't', rules: [{ target: 'no', source: 'n' }] }];
+    const s = scenario(
+      chain({
+        a: ['action', { channelId: 'mes', operation: 'call', payload: '{"n":"A"}' }],
+        m: ['map', { mappingId: 'm', input: '{{last.payload.echo}}', saveAs: 'out' }],
+      }),
+    );
+    expect((await run([pigeon], s, { schemas, mappings })).status).toBe('failed');
+  });
+
+  describe('delivery checks', () => {
+    const verify = (data: Record<string, unknown> = {}): ['verify', Record<string, unknown>] => [
+      'verify',
+      { fromChannelId: 'bus', fromSide: 'sent', toChannelId: 'bus', toSide: 'received', timeoutMs: 300, ...data },
+    ];
+    const send: ['action', Record<string, unknown>] = [
+      'action',
+      { channelId: 'bus', operation: 'push', address: 't', payload: '{"orderNo":"A1"}' },
+    ];
+    const real = { environment: { mode: 'hybrid' as const, bindings: { 'sys-bus': 'real' as const } } };
+    const observer = { ...drum, realConfig: {}, virtualConfig: {} };
+    const fault = (kind: string): ['fault', Record<string, unknown>] => [
+      'fault',
+      { channelId: 'bus', action: 'inject', spec: { kind, direction: 'out', copies: 1 } },
+    ];
+    it('sees a message that a fault on our own side lost', async () => {
+      const r = await run([observer], scenario(chain({ f: fault('drop'), a: send, v: verify() })), real);
+      expect(r.status).toBe('failed');
+      expect(r.of('v').at(-1)!.data).toMatchObject({ sent: 1, received: 0 });
+    });
+    it('fails when the key is not in the messages', async () => {
+      const virtual = await run(
+        [drum],
+        scenario(chain({ a: send, v: verify({ fromKey: 'orderNumber', toKey: 'orderNumber' }) })),
+      );
+      expect(virtual.status).toBe('failed');
+      const good = await run(
+        [drum],
+        scenario(chain({ a: send, v: verify({ fromKey: 'payload.orderNo', toKey: 'orderNo' }) })),
+      );
+      expect(good).toMatchObject({ status: 'passed', error: '' });
+    });
+    it('counts an injected second copy as a duplicate', async () => {
+      const spec = { kind: 'duplicate', direction: 'out', copies: 1 };
+      const peerOnly = await run(
+        [drum],
+        scenario(
+          chain({
+            f: ['fault', { channelId: 'bus', action: 'inject', spec: { ...spec, direction: 'in' } }],
+            a: send,
+            v: verify(),
+          }),
+        ),
+      );
+      expect(peerOnly.status).toBe('failed');
+      expect(peerOnly.of('v').at(-1)!.message).toContain('duplicates');
+    });
+  });
+
+  it('applies faults to the answers of a real system and measures injected delays', async () => {
+    const mk = (spec: object, assertions: object[] = []) =>
+      scenario(
+        chain({
+          f: ['fault', { channelId: 'mes', action: 'inject', spec }],
+          a: ['action', { channelId: 'mes', operation: 'call', payload: '{"n":1}', assertions }],
+        }),
+      );
+    // The other end is a simulator that a second channel holds open.
+    const adapter = pigeonPost();
+    const far = adapter.createSimulator!(
+      {},
+      {
+        receive: async () => ({ status: '200', headers: {}, payload: Buffer.from('{"n":1}') }),
+        lost: () => {},
+        dataDir: '',
+      },
+    );
+    await far.open();
+    const o = { adapters: [adapter], environment: { mode: 'real' as const } };
+    const lost = await run([pigeon], mk({ kind: 'drop', direction: 'in' }), o);
+    expect(lost.of('a').at(-1)!.message).toContain('dropped by a fault');
+    const wrong = await run([pigeon], mk({ kind: 'error', direction: 'in', status: '503' }), o);
+    expect(wrong.status).toBe('failed');
+    const slow = await run(
+      [pigeon],
+      mk({ kind: 'delay', direction: 'out', ms: 120 }, [{ left: 'durationMs', op: 'gte', right: '115' }]),
+      o,
+    );
+    expect(slow).toMatchObject({ status: 'passed', error: '' });
+  });
+  it('ends an injected disconnect when the faults are cleared', async () => {
+    const t0 = performance.now();
+    const r = await run(
+      [pigeon],
+      scenario(
+        chain({
+          f: ['fault', { channelId: 'mes', action: 'inject', spec: { kind: 'disconnect', ms: 60_000 } }],
+          c: ['fault', { channelId: 'mes', action: 'clear' }],
+          a: ['action', { channelId: 'mes', operation: 'call', payload: '1', retry: { attempts: 5, delayMs: 50 } }],
+        }),
+      ),
+    );
+    expect(r.status).toBe('passed');
+    expect(performance.now() - t0).toBeLessThan(5000);
+  });
+  it('accepts a request whose rule only sends something else', async () => {
+    const quiet = { ...pigeon, ...behavior(rule('', [{ type: 'setState', stateKey: 'x', payload: '1' }])) };
+    const r = await run([quiet], scenario(chain({ a: ['action', { channelId: 'mes', operation: 'call' }] })));
+    expect(r).toMatchObject({ status: 'passed', error: '' });
+  });
+  it('shows a rule that cannot be evaluated instead of losing the connection', async () => {
+    const bad = {
+      ...pigeon,
+      ...behavior(
+        rule('', [{ type: 'reply', payload: '{}' }], {
+          when: { items: [{ left: 'request.payload.n', op: 'matches', right: '(' }] },
+        }),
+      ),
+    };
+    const s = scenario(chain({ a: ['action', { channelId: 'mes', operation: 'call', payload: '{"n":1}' }] }));
+    const r = await run([bad], s);
+    expect(r.status).toBe('failed');
+    expect(r.traces.some((t) => t.error.startsWith('Rule failed'))).toBe(true);
+  });
+  it('keeps a stored password that an answer repeats out of steps and variables', async () => {
+    const leaky = {
+      ...pigeon,
+      virtualConfig: { pw: { $secret: 'abc' } },
+      ...behavior(
+        rule('', [
+          { type: 'reply', status: '500', headers: { 'set-cookie': 'sid=1' }, payload: '{"echo":"secret-abc"}' },
+        ]),
+      ),
+    };
+    const r = await run(
+      [leaky],
+      scenario(
+        chain({
+          a: [
+            'action',
+            { channelId: 'mes', operation: 'call', assertions: [{ left: 'payload.echo', op: 'eq', right: 'x' }] },
+          ],
+        }),
+      ),
+    );
+    const everything = JSON.stringify([r.steps, r.summary, r.traces, r.error]);
+    expect(everything).not.toContain('secret-abc');
+    expect(everything).not.toContain('sid=1');
+  });
+});

@@ -29,12 +29,19 @@ export interface IntegrityResult {
   duplicates: { key: string; count: number }[];
   outOfOrder: number;
   latencies: number[];
+  /** Sent messages without a key, which cannot be matched with anything. */
+  unkeyed: number;
 }
 
 /** Compares sent and received keys. A key sent twice is expected to arrive twice. */
 export function checkIntegrity(sent: IntegrityItem[], received: IntegrityItem[]): IntegrityResult {
   const sentByKey = new Map<string, { ts: number; count: number; order: number }>();
+  let unkeyed = 0;
   sent.forEach((m, order) => {
+    if (m.key === '') {
+      unkeyed++;
+      return;
+    }
     const seen = sentByKey.get(m.key);
     if (seen) seen.count++;
     else sentByKey.set(m.key, { ts: m.ts, count: 1, order });
@@ -73,5 +80,6 @@ export function checkIntegrity(sent: IntegrityItem[], received: IntegrityItem[])
     duplicates,
     outOfOrder,
     latencies,
+    unkeyed,
   };
 }

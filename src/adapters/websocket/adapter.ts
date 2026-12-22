@@ -30,7 +30,13 @@ function send(socket: WebSocket, body: Buffer): Promise<void> {
 class WebSocketClient implements Endpoint {
   private readonly config: Config;
   private readonly ctx: EndpointContext;
-  private readonly exchange = new Exchange<Buffer>();
+  private readonly exchange = new Exchange<Buffer>(async () => {
+    await this.close();
+    await this.open().catch((e) => {
+      this.ctx.lost((e as Error).message);
+      throw e;
+    });
+  });
   private socket: WebSocket | null = null;
 
   constructor(config: Config, ctx: EndpointContext) {
