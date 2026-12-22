@@ -200,6 +200,14 @@ describe('channels', () => {
     expect(r.of('w1')[0]!.status).toBe('passed');
     expect(r.of('w2')[0]!.message).toMatch(/saw 0/);
   });
+  it('does not filter by a correlation ID the channel cannot carry', async () => {
+    const plain = { ...pigeon('mes'), correlation: { source: 'none', key: '' } } as unknown as Channel;
+    const r = await run(
+      [plain],
+      scenario(chain({ a: ['action', call('mes')], w: ['expect', { channelId: 'mes', timeoutMs: 200 }] })),
+    );
+    expect(r.error).toBe('');
+  });
   it('lets rules keep state', async () => {
     const stateful = {
       behavior: {

@@ -57,7 +57,7 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - run: npm run package:${{ matrix.target }} -- --publish never
-        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
       - run: node tools/self-check.mjs
       - uses: actions/upload-artifact@v7
         with:

@@ -390,7 +390,7 @@ export class ScenarioRunner {
     const query = {
       channelId: data.channelId,
       ...port.observation(data.observe),
-      ...(data.matchCorrelation ? { correlationId: branch.correlationId } : {}),
+      ...(data.matchCorrelation && port.correlates ? { correlationId: branch.correlationId } : {}),
     };
     const found: JournalEntry[] = [];
     let scanned = 0;

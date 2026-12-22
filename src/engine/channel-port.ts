@@ -47,6 +47,12 @@ export class ChannelPort {
     throw new Error(`What ${this.channel.name} receives cannot be observed on a real ${this.manifest.label} system`);
   }
 
+  /** Whether messages arrive with a correlation ID. Without one, a wait cannot filter by it. */
+  get correlates(): boolean {
+    const { source } = this.channel.correlation;
+    return source === 'payload' || (source === 'header' && this.manifest.headers);
+  }
+
   /** Faults act on the simulated system when there is one, otherwise on our own connection. */
   private get faultSide(): Side {
     return this.binding === 'virtual' && this.manifest.simulator !== 'none' ? 'system' : 'peer';

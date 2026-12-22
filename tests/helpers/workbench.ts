@@ -4,7 +4,14 @@ import { join } from 'node:path';
 import { MANIFESTS, peerConfig } from '../../src/adapters/registry.ts';
 import { startStorage } from '../../src/host/storage-client.ts';
 import { Workbench } from '../../src/host/workbench.ts';
-import { type EventName, type Events, REQUESTS, type RequestInput, type RequestName, type Responses } from '../../src/shared/ipc.ts';
+import {
+  type EventName,
+  type Events,
+  REQUESTS,
+  type RequestInput,
+  type RequestName,
+  type Responses,
+} from '../../src/shared/ipc.ts';
 import type { EntityKind, EntityOf } from '../../src/shared/model.ts';
 
 /** The whole engine process, minus Electron. */
