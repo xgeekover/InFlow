@@ -1,6 +1,6 @@
 # ERD
 
-SQLite 파일 하나(`<userData>/workbench.db`, WAL). Storage Worker만 접근한다. Schema 원본은 `src/host/storage/schema.ts`, migration은 `drizzle/`에 있다.
+SQLite 파일 하나(`<userData>/flowcraft.db`, WAL). Storage Worker만 접근한다. Schema 원본은 `src/host/storage/schema.ts`, migration은 `drizzle/`에 있다.
 
 ```mermaid
 erDiagram

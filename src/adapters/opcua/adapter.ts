@@ -68,7 +68,7 @@ class OpcUaClient implements Endpoint {
     if ((mode === 'None') !== (policy === 'None'))
       throw new Error('Security mode and policy must both be None, or both be set');
     const client = OPCUAClient.create({
-      applicationName: 'MES Integration Workbench',
+      applicationName: 'FlowCraft',
       endpointMustExist: false,
       securityMode: MessageSecurityMode[mode],
       securityPolicy: SecurityPolicy[policy],
@@ -247,7 +247,7 @@ class OpcUaSimulator implements Endpoint {
       // `hostname` is only the advertised name; without `host` the server listens on every interface.
       host: String(config.host),
       port: Number(config.port),
-      resourcePath: String(config.path || '/UA/Workbench'),
+      resourcePath: String(config.path || '/UA/FlowCraft'),
       nodeset_filename: [nodesets.standard],
       // A simulator exists to be connected to, so it accepts any client certificate.
       serverCertificateManager: await certificates(this.ctx.dataDir, 'server', true),
@@ -259,7 +259,7 @@ class OpcUaSimulator implements Endpoint {
       ],
       securityModes: [MessageSecurityMode.None, MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt],
       allowAnonymous: true,
-      buildInfo: { productName: 'MES Integration Workbench Simulator' },
+      buildInfo: { productName: 'FlowCraft Simulator' },
     });
     this.server = server;
     await server.initialize();

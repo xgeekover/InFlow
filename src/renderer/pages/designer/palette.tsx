@@ -9,7 +9,7 @@ const GROUPS = [
   ['groupFlow', ['condition', 'loop', 'fork', 'join', 'delay', 'start', 'end']],
   ['groupData', ['map', 'set']],
 ] as const satisfies readonly (readonly [string, readonly NodeKind[]])[];
-export const DRAG_TYPE = 'application/x-workbench-node';
+export const DRAG_TYPE = 'application/x-flowcraft-node';
 
 export function Palette({
   onAdd,

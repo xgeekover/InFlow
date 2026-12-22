@@ -17,7 +17,7 @@ test('the sample factory runs from first start to trace and reports', async ({ d
   await expect(page.getByTestId('steps')).toContainText('orderNo');
   await page.getByRole('tab', { name: '흐름 추적' }).click();
   const sequence = page.getByTestId('sequence');
-  for (const lane of ['Workbench', 'MES', 'Robot Cell', 'Line PLC', 'ERP'])
+  for (const lane of ['FlowCraft', 'MES', 'Robot Cell', 'Line PLC', 'ERP'])
     await expect(sequence.getByText(lane, { exact: true })).toBeVisible();
   await sequence.getByRole('button', { name: /work-orders/ }).click();
   await expect(page.getByTestId('message-detail')).toContainText('DOOR-FR');
@@ -216,14 +216,14 @@ test('the window has no way out of the sandbox', async ({ dataDir }) => {
   const seen = await page.evaluate(async () => {
     const tries = {
       node: typeof (globalThis as { require?: unknown }).require + typeof (globalThis as { process?: unknown }).process,
-      api: Object.keys(window.workbench).sort().join(),
+      api: Object.keys(window.flowcraft).sort().join(),
       network: await fetch('http://127.0.0.1:1').then(
         () => 'open',
         () => 'blocked',
       ),
       evaluated: '',
-      unknown: await window.workbench.invoke('exportReport' as never, null as never),
-      bad: await window.workbench.invoke('run.start', { scenarioId: 1 } as never),
+      unknown: await window.flowcraft.invoke('exportReport' as never, null as never),
+      bad: await window.flowcraft.invoke('run.start', { scenarioId: 1 } as never),
     };
     try {
       tries.evaluated = String(new Function('return 1')());
@@ -250,6 +250,6 @@ test('the window has no way out of the sandbox', async ({ dataDir }) => {
   });
   await page.waitForTimeout(300);
   expect(app.windows()).toHaveLength(1);
-  expect(page.url()).toMatch(/^app:\/\/workbench/);
+  expect(page.url()).toMatch(/^app:\/\/flowcraft/);
   await app.close();
 });

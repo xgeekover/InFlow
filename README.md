@@ -1,4 +1,4 @@
-# MES Integration Workbench
+# FlowCraft
 
 ERP·MES·Robot·PLC·DB·메시지 브로커 통합을 한 PC에서 시험하는 Desktop 앱. 인터넷 없이 동작한다.
 

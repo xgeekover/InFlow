@@ -2,8 +2,8 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MANIFESTS, peerConfig } from '../../src/adapters/registry.ts';
+import { ControlPlane } from '../../src/host/control-plane.ts';
 import { startStorage } from '../../src/host/storage-client.ts';
-import { Workbench } from '../../src/host/workbench.ts';
 import {
   type EventName,
   type Events,
@@ -15,12 +15,12 @@ import {
 import type { EntityKind, EntityOf } from '../../src/shared/model.ts';
 
 /** The whole engine process, minus Electron. */
-export async function startWorkbench(dir = mkdtempSync(join(tmpdir(), 'wb-'))) {
+export async function startControlPlane(dir = mkdtempSync(join(tmpdir(), 'wb-'))) {
   const events: { name: EventName; data: unknown }[] = [];
   const waiting: (() => void)[] = [];
   const secrets = new Map<string, string>();
-  const { storage, stop } = startStorage(join(dir, 'workbench.db'), () => {});
-  const workbench = new Workbench({
+  const { storage, stop } = startStorage(join(dir, 'flowcraft.db'), () => {});
+  const plane = new ControlPlane({
     storage,
     manifests: MANIFESTS,
     peerConfig,
@@ -32,12 +32,12 @@ export async function startWorkbench(dir = mkdtempSync(join(tmpdir(), 'wb-'))) {
       for (const w of waiting.splice(0)) w();
     },
   });
-  await workbench.start();
+  await plane.start();
   const invoke = <K extends Exclude<RequestName, 'secret.save' | 'secret.status' | 'report.export'>>(
     name: K,
     input: RequestInput<K>,
   ): Promise<Responses[K]> =>
-    (workbench.handlers[name] as (i: unknown, s: AbortSignal) => Promise<Responses[K]>)(
+    (plane.handlers[name] as (i: unknown, s: AbortSignal) => Promise<Responses[K]>)(
       REQUESTS[name].parse(input),
       AbortSignal.timeout(60_000),
     );
@@ -65,7 +65,7 @@ export async function startWorkbench(dir = mkdtempSync(join(tmpdir(), 'wb-'))) {
     }
   };
   return {
-    workbench,
+    plane,
     storage,
     invoke,
     installSample,
@@ -76,7 +76,7 @@ export async function startWorkbench(dir = mkdtempSync(join(tmpdir(), 'wb-'))) {
     secrets,
     dir,
     stop: async () => {
-      await workbench.stop();
+      await plane.stop();
       await stop();
     },
   };

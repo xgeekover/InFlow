@@ -180,7 +180,7 @@ export const EVENT_NAMES: EventName[] = ['run.progress', 'run.finished', 'endpoi
 export type IpcResult<T> =
   { ok: true; data: T } | { ok: false; error: { code: string; message: string; issues?: unknown } };
 
-export interface WorkbenchApi {
+export interface FlowCraftApi {
   invoke<K extends RequestName>(name: K, input: RequestInput<K>): Promise<IpcResult<Responses[K]>>;
   on<K extends EventName>(name: K, listener: (data: Events[K]) => void): () => void;
 }

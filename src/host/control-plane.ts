@@ -36,7 +36,7 @@ function shortened(m: TraceMessage): TraceMessage {
   return { ...m, payload: `${text.slice(0, LIVE_PAYLOAD)}… (${m.size})` };
 }
 
-export interface WorkbenchDeps {
+export interface ControlPlaneDeps {
   storage: StorageClient;
   manifests: AdapterManifest[];
   peerConfig(protocol: string, simulatorConfig: Config): Config;
@@ -49,15 +49,15 @@ export interface WorkbenchDeps {
 type HostRequest = Exclude<RequestName, 'secret.save' | 'secret.status' | 'report.export'>;
 
 /** Use cases of the app. Runs in the engine process, away from the UI. */
-export class Workbench {
-  private readonly deps: WorkbenchDeps;
+export class ControlPlane {
+  private readonly deps: ControlPlaneDeps;
   private readonly pool: EndpointPool;
   private readonly manual = new Set<string>();
   private readonly live: TraceMessage[] = [];
   private session: RunSession | null = null;
   private finished: Promise<void> = Promise.resolve();
 
-  constructor(deps: WorkbenchDeps) {
+  constructor(deps: ControlPlaneDeps) {
     this.deps = deps;
     this.pool = new EndpointPool({
       manifest: (p) => this.manifest(p),

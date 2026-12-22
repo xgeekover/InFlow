@@ -1,7 +1,7 @@
 import type { Locale } from './ko.ts';
 
 const en: Locale = {
-  app: { name: 'MES Integration Workbench' },
+  app: { name: 'FlowCraft' },
   nav: {
     designer: 'Scenarios',
     systems: 'Systems',
@@ -46,7 +46,7 @@ const en: Locale = {
     simulation: 'Simulation',
     hybrid: 'Hybrid',
     realHelp: 'Connects to the real ERP, MES and PLC.',
-    simulationHelp: 'The Workbench plays every system.',
+    simulationHelp: 'FlowCraft plays every system.',
     hybridHelp: 'Choose real or simulated for each system.',
     useReal: 'Real',
     useVirtual: 'Simulated',
@@ -426,7 +426,7 @@ const en: Locale = {
     offset: 'Elapsed',
     p95: 'p95 latency',
     avg: 'Average',
-    workbench: 'Workbench',
+    app: 'FlowCraft',
   },
   settings: {
     baseUrlHint: 'Leave empty for the official address.',

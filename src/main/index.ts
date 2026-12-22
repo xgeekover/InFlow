@@ -7,7 +7,7 @@ import { SecretVault } from './secret-vault.ts';
 import { runSelfCheck } from './self-check.ts';
 
 const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
-const ORIGIN = 'app://workbench';
+const ORIGIN = 'app://flowcraft';
 const RENDERER = join(import.meta.dirname, '../renderer');
 
 // Nothing on disk is reachable except the UI's own files, and nothing on the network at all.
@@ -91,7 +91,7 @@ function serveUi() {
   protocol.handle('app', async (request) => {
     const { host, pathname } = new URL(request.url);
     const file = join(RENDERER, decodeURIComponent(pathname === '/' ? '/index.html' : pathname));
-    if (host !== 'workbench' || !file.startsWith(RENDERER)) return new Response(null, { status: 404 });
+    if (host !== 'flowcraft' || !file.startsWith(RENDERER)) return new Response(null, { status: 404 });
     const response = await net.fetch(pathToFileURL(file).toString()).catch(() => new Response(null, { status: 404 }));
     const headers = new Headers(response.headers);
     headers.set('Content-Security-Policy', CSP);
@@ -124,7 +124,7 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 700,
     show: false,
-    title: 'MES Integration Workbench',
+    title: 'FlowCraft',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       sandbox: true,

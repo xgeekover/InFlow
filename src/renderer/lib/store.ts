@@ -85,18 +85,18 @@ export const claimRun = (runId: string, scenarioId: string) =>
 
 /** One subscription for the whole app, set up before React renders. */
 export function listenToHost(onChanged: (what: 'run' | 'endpoint') => void) {
-  window.workbench.on('run.progress', (e) =>
+  window.flowcraft.on('run.progress', (e) =>
     useStore.setState((s) => {
       const run = runOf(s, e.runId);
       return { run: { ...run, messages: e.messages, elapsedMs: e.elapsedMs, nodes: { ...run.nodes, ...e.nodes } } };
     }),
   );
-  window.workbench.on('run.finished', (e) => {
+  window.flowcraft.on('run.finished', (e) => {
     useStore.setState((s) => ({ run: { ...runOf(s, e.runId), status: e.status, error: e.error } }));
     onChanged('run');
   });
-  window.workbench.on('endpoint.status', () => onChanged('endpoint'));
-  window.workbench.on('host.status', (e) => {
+  window.flowcraft.on('endpoint.status', () => onChanged('endpoint'));
+  window.flowcraft.on('host.status', (e) => {
     useStore.setState((s) => ({
       host: e,
       // The engine that was running it is gone.

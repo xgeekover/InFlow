@@ -27,7 +27,7 @@ class MqttEndpoint implements Endpoint {
     const { config } = this;
     const client = mqtt.connect(String(config.url), {
       protocolVersion: config.version === '3.1.1' ? 4 : 5,
-      clientId: config.clientId ? String(config.clientId) : `workbench-${randomUUID().slice(0, 8)}`,
+      clientId: config.clientId ? String(config.clientId) : `flowcraft-${randomUUID().slice(0, 8)}`,
       ...(config.username ? { username: String(config.username) } : {}),
       ...(config.password ? { password: String(config.password) } : {}),
       connectTimeout: Number(config.connectTimeoutMs ?? 5000),

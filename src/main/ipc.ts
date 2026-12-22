@@ -42,7 +42,7 @@ export function registerIpc(engine: EngineProcess, vault: SecretVault, isTrusted
     },
   };
 
-  ipcMain.handle('workbench', async (event, name: unknown, input: unknown): Promise<IpcResult<unknown>> => {
+  ipcMain.handle('flowcraft', async (event, name: unknown, input: unknown): Promise<IpcResult<unknown>> => {
     try {
       const frame = event.senderFrame;
       if (!frame || frame !== event.sender.mainFrame || !isTrusted(frame.url))
@@ -69,6 +69,6 @@ export function registerIpc(engine: EngineProcess, vault: SecretVault, isTrusted
   engine.onEvent((name, data) => {
     if (!EVENT_NAMES.includes(name)) return;
     for (const window of BrowserWindow.getAllWindows())
-      if (!window.isDestroyed()) window.webContents.send(`workbench:${name}`, data);
+      if (!window.isDestroyed()) window.webContents.send(`flowcraft:${name}`, data);
   });
 }

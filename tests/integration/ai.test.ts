@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { toScenario } from '../../src/host/ai/assistant.ts';
 import { createProvider } from '../../src/host/ai/provider.ts';
 import { AiSettings } from '../../src/shared/ipc.ts';
-import { startWorkbench } from '../helpers/workbench.ts';
+import { startControlPlane } from '../helpers/control-plane.ts';
 
 /** Stands in for both kinds of AI service. No test here talks to a real one. */
 function startFake(answer: () => string) {
@@ -99,14 +99,14 @@ const draft = {
 };
 
 describe('AI assistant', () => {
-  let wb: Awaited<ReturnType<typeof startWorkbench>>;
+  let wb: Awaited<ReturnType<typeof startControlPlane>>;
   let text = '';
   const fake = startFake(() => text);
   let base = '';
   let failedRun = '';
   beforeAll(async () => {
     base = await fake.listen();
-    wb = await startWorkbench();
+    wb = await startControlPlane();
     await wb.installSample(100);
     const env = (await wb.invoke('entity.list', { kind: 'environments' })).find((e) => e.id === 'smp-env-sim')!;
     const scenario = toScenario(

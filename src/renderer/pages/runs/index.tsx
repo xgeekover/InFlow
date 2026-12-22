@@ -440,7 +440,7 @@ function Flow({ runId, snapshot, live }: { runId: string; snapshot: RunSnapshot;
   );
 }
 
-/** Workbench on the left, one lane per system, time going down. */
+/** The app on the left, one lane per system, time going down. */
 function Sequence({ messages, snapshot }: { messages: TraceRow[]; snapshot: RunSnapshot }) {
   const { t } = useLocale();
   const [open, setOpen] = useState<number | null>(null);
@@ -459,7 +459,7 @@ function Sequence({ messages, snapshot }: { messages: TraceRow[]; snapshot: RunS
           className="ml-20 grid border-b pb-2 text-center font-medium text-sm"
           style={{ gridTemplateColumns: `repeat(${lanes}, 1fr)` }}
         >
-          <span>{t.runs.workbench}</span>
+          <span>{t.runs.app}</span>
           {systems.map((s) => (
             <span key={s}>{nameOf(s)}</span>
           ))}

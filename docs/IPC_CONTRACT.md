@@ -4,7 +4,7 @@
 
 ## 규칙
 
-1. Renderer는 `window.workbench.invoke(channel, payload)`와 `window.workbench.on(event, handler)`만 쓴다. preload는 목록에 있는 이름만 통과시킨다.
+1. Renderer는 `window.flowcraft.invoke(channel, payload)`와 `window.flowcraft.on(event, handler)`만 쓴다. preload는 목록에 있는 이름만 통과시킨다.
 2. Main은 발신 frame의 origin이 앱 자신인지 확인하고, 채널별 zod schema로 payload를 검사한다. 실패하면 handler를 부르지 않는다.
 3. 응답은 항상 `{ok:true, data}` 또는 `{ok:false, error:{code, message, issues?}}`다. stack trace는 보내지 않는다.
 4. Main ↔ Engine Host는 `{id, method, params}` / `{id, ok, data|error}` / `{event, data}` 메시지다. Host ↔ Worker도 같은 RPC 형식을 쓴다.

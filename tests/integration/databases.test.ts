@@ -16,7 +16,7 @@ interface Db {
 const DBS: Db[] = [
   {
     protocol: 'postgresql',
-    config: { database: 'workbench', user: 'postgres' },
+    config: { database: 'flowcraft', user: 'postgres' },
     ddl: `CREATE TABLE ${table} (id int primary key, name text, qty numeric(10,2), at timestamptz default now())`,
     insert: `INSERT INTO ${table} (id, name, qty) VALUES ($1, $2, $3)`,
     binds: (...v) => v,
@@ -26,7 +26,7 @@ const DBS: Db[] = [
   },
   {
     protocol: 'mariadb',
-    config: { database: 'workbench', user: 'root' },
+    config: { database: 'flowcraft', user: 'root' },
     ddl: `CREATE TABLE ${table} (id int primary key, name varchar(50), qty decimal(10,2), at datetime default now())`,
     insert: `INSERT INTO ${table} (id, name, qty) VALUES (?, ?, ?)`,
     binds: (...v) => v,

@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Events } from '../../src/shared/ipc.ts';
 import type { Channel } from '../../src/shared/model.ts';
 import { behavior, rule } from '../helpers/bench.ts';
+import { startControlPlane } from '../helpers/control-plane.ts';
 import { chain, graph } from '../helpers/graph.ts';
-import { startWorkbench } from '../helpers/workbench.ts';
 import { freePort, HOST } from '../helpers/worker-pool.ts';
 
-let w: Awaited<ReturnType<typeof startWorkbench>>;
+let w: Awaited<ReturnType<typeof startControlPlane>>;
 afterEach(async () => {
   await w?.stop();
 });
@@ -14,7 +14,7 @@ const eq = (left: string, right: string) => ({ left, op: 'eq', right });
 
 /** ERP → MES over REST, with MES reporting to a database in the hybrid test. */
 async function setup() {
-  w = await startWorkbench();
+  w = await startControlPlane();
   const port = freePort();
   await w.save('systems', { id: 'mes', name: 'MES', role: 'MES' });
   await w.save('systems', { id: 'db', name: 'DB', role: 'DB' });
@@ -54,7 +54,7 @@ const loopOf = (count: number, concurrency: number, body: Record<string, unknown
     ['s>l', 'l:body>a', 'a>l', 'l:done>v', 'v>e'],
   );
 
-describe('workbench', () => {
+describe('flowcraft', () => {
   it('runs, stores and explains a scenario', async () => {
     const { call } = await setup();
     await w.save('scenarios', { id: 'sc', name: 'Orders', graph: loopOf(20, 4, call) });
@@ -123,8 +123,8 @@ describe('workbench', () => {
   it('uses the same scenario against a real server', async () => {
     const { call, port } = await setup();
     await w.save('scenarios', { id: 'sc', name: 'Orders', graph: chain({ a: ['action', call] }) });
-    // Another workbench plays the real MES, in its own Workers and with its own database.
-    const other = await startWorkbench();
+    // Another control plane plays the real MES, in its own Workers and with its own database.
+    const other = await startControlPlane();
     try {
       await other.save('systems', { id: 'mes', name: 'MES', role: 'MES' });
       await other.save('channels', (await w.invoke('entity.list', { kind: 'channels' }))[0] as never);
@@ -154,7 +154,7 @@ describe('workbench', () => {
       systemId: 'db',
       name: 'PG',
       protocol: 'postgresql',
-      realConfig: { host: HOST, database: 'workbench', user: 'postgres', password: { $secret: 'pw' } },
+      realConfig: { host: HOST, database: 'flowcraft', user: 'postgres', password: { $secret: 'pw' } },
     });
     await w.save('environments', {
       id: 'hy',
@@ -223,7 +223,7 @@ describe('workbench', () => {
     const problems = async (runId: string) =>
       (await w.invoke('run.steps', { runId, status: 'failed' })).items.map((s) => `${s.label}: ${s.message}`);
     it('runs without any server', async () => {
-      w = await startWorkbench();
+      w = await startControlPlane();
       const { scenarioIds } = await w.invoke('sample.install', null);
       expect(scenarioIds).toHaveLength(3);
       for (const id of ['smp-sc-flow', 'smp-sc-fault']) {
@@ -232,7 +232,7 @@ describe('workbench', () => {
       }
     });
     it('runs against a real Kafka and database', async () => {
-      w = await startWorkbench();
+      w = await startControlPlane();
       await w.invoke('sample.install', null);
       w.secrets.set('pw', 'wb_test_Pw1');
       const channels = (await w.invoke('entity.list', { kind: 'channels' })) as Channel[];
@@ -269,7 +269,7 @@ describe('workbench', () => {
       {},
     );
     await w.stop();
-    w = await startWorkbench(w.dir);
+    w = await startControlPlane(w.dir);
     expect(await w.invoke('entity.list', { kind: 'channels' })).toHaveLength(1);
     expect((await w.invoke('run.get', { runId: 'x' })).run.status).toBe('aborted');
   });

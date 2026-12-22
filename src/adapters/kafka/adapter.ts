@@ -44,7 +44,7 @@ class KafkaEndpoint implements Endpoint {
   async open() {
     const { config } = this;
     const options: BaseOptions = {
-      clientId: `workbench-${randomUUID().slice(0, 8)}`,
+      clientId: `flowcraft-${randomUUID().slice(0, 8)}`,
       bootstrapBrokers: listOf(config.brokers),
       connectTimeout: Number(config.connectTimeoutMs ?? 5000),
       retries: 2,
@@ -96,7 +96,7 @@ class KafkaEndpoint implements Endpoint {
   private async subscribe(options: BaseOptions, topics: string[]) {
     const consumer = new Consumer({
       ...options,
-      groupId: this.config.groupId ? String(this.config.groupId) : `workbench-${randomUUID()}`,
+      groupId: this.config.groupId ? String(this.config.groupId) : `flowcraft-${randomUUID()}`,
     });
     this.consumer = consumer;
     const stream = await consumer.consume({ topics, mode: 'latest', autocommit: true, maxWaitTime: 100, minBytes: 1 });

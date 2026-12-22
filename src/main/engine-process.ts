@@ -37,7 +37,7 @@ export class EngineProcess {
 
   start(): Promise<void> {
     const child = utilityProcess.fork(join(import.meta.dirname, 'host.js'), [this.dataDir], {
-      serviceName: 'MES Workbench Engine',
+      serviceName: 'FlowCraft Engine',
       stdio: 'pipe',
     });
     const rpc = new Rpc(child, {

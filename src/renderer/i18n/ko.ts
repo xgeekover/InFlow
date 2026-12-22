@@ -1,6 +1,6 @@
 /** Korean is the source of truth for the shape; `en.ts` has to cover every key. */
 const ko = {
-  app: { name: 'MES Integration Workbench' },
+  app: { name: 'FlowCraft' },
   nav: {
     designer: '시나리오',
     systems: '시스템',
@@ -45,7 +45,7 @@ const ko = {
     simulation: 'Simulation',
     hybrid: 'Hybrid',
     realHelp: '실제 ERP·MES·PLC에 연결합니다.',
-    simulationHelp: 'Workbench가 모든 시스템을 대신합니다.',
+    simulationHelp: 'FlowCraft가 모든 시스템을 대신합니다.',
     hybridHelp: '시스템마다 실제와 가상을 고릅니다.',
     useReal: '실제',
     useVirtual: '가상',
@@ -425,7 +425,7 @@ const ko = {
     offset: '경과',
     p95: '95% 응답시간',
     avg: '평균',
-    workbench: 'Workbench',
+    app: 'FlowCraft',
   },
   settings: {
     baseUrlHint: '비우면 공식 주소를 씁니다.',

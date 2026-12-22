@@ -203,8 +203,8 @@ const channels = [
     systemId: 'smp-db',
     name: '실적 DB',
     protocol: 'postgresql',
-    realConfig: { host: '{{env.DB_HOST}}', port: 5432, database: 'workbench', user: 'postgres' },
-    virtualConfig: { host: '127.0.0.1', port: 5432, database: 'workbench', user: 'postgres' },
+    realConfig: { host: '{{env.DB_HOST}}', port: 5432, database: 'flowcraft', user: 'postgres' },
+    virtualConfig: { host: '127.0.0.1', port: 5432, database: 'flowcraft', user: 'postgres' },
     correlation: { source: 'none', key: '' },
   },
 ].map((c) => Channel.parse(c));
@@ -511,7 +511,7 @@ const scenarios = [
     id: 'smp-sc-hybrid',
     name: '3. 실제 Kafka·DB와 가상 시스템',
     description:
-      '실제 Kafka와 PostgreSQL에 연결하고 ERP·MES·Robot은 Workbench가 대신합니다. 로컬 서버 실행과 실적 DB 비밀번호 입력이 필요합니다.',
+      '실제 Kafka와 PostgreSQL에 연결하고 ERP·MES·Robot은 FlowCraft가 대신합니다. 로컬 서버 실행과 실적 DB 비밀번호 입력이 필요합니다.',
     graph: graph(
       {
         start: ['start', '시작', 0, 0],

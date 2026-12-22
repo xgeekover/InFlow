@@ -5,18 +5,18 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { renderHtml } from '../../src/host/report/html.ts';
 import { collect, writeReport } from '../../src/host/report/writer.ts';
 import type { RunSnapshot } from '../../src/shared/ipc.ts';
-import { startWorkbench } from '../helpers/workbench.ts';
+import { startControlPlane } from '../helpers/control-plane.ts';
 import { unzip } from '../helpers/zip.ts';
 
 const EVIL = '=HYPERLINK("http://x","y")<script>alert(1)</script>\u0001\ud800"&';
 
 describe('reports', () => {
-  let wb: Awaited<ReturnType<typeof startWorkbench>>;
+  let wb: Awaited<ReturnType<typeof startControlPlane>>;
   const dir = mkdtempSync(join(tmpdir(), 'wb-report-'));
   let runId = '';
   let snapshot: RunSnapshot;
   beforeAll(async () => {
-    wb = await startWorkbench();
+    wb = await startControlPlane();
     await wb.installSample(200);
     const run = await wb.execute('smp-sc-flow', 'smp-env-sim');
     expect(run.status).toBe('passed');

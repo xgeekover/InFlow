@@ -56,7 +56,7 @@ interface Endpoint {
 
 |                                | 실제(real)                                                      | 가상(virtual)           |
 | ------------------------------ | --------------------------------------------------------------- | ----------------------- |
-| peer(Workbench가 말을 거는 쪽) | 실제 주소로 접속                                                | 가상 서버 주소로 접속   |
+| peer(FlowCraft가 말을 거는 쪽) | 실제 주소로 접속                                                | 가상 서버 주소로 접속   |
 | system(시스템 자신)            | 없음. 실제 시스템이 스스로 동작                                 | Simulator Endpoint      |
 | `execute(actor=peer)`          | 동작                                                            | 동작                    |
 | `execute(actor=system)`        | 건너뜀(실제 시스템이 해야 할 일)                                | Simulator가 발신        |
