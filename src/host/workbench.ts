@@ -4,7 +4,6 @@ import { validateScenario } from '../core/graph.ts';
 import { applyMapping } from '../core/mapping.ts';
 import type { AdapterManifest, Config } from '../core/port.ts';
 import { encodeWithSchema, validateMessage } from '../core/schema.ts';
-import { EMPTY_ENVIRONMENT } from '../shared/defaults.ts';
 import type { EventName, Events, RequestName, Responses, RunSnapshot } from '../shared/ipc.ts';
 import { Settings } from '../shared/ipc.ts';
 import type {
@@ -312,7 +311,7 @@ export class Workbench {
     const defs = await this.definitions();
     const scenario = ((await this.deps.storage.list('scenarios')) as Scenario[]).find((s) => s.id === scenarioId);
     if (!scenario) throw new AppError('notFound', 'The scenario does not exist');
-    const environment = (await this.environment(environmentId)) ?? EMPTY_ENVIRONMENT;
+    const environment = (await this.environment(environmentId))!;
     const issues = validateScenario(scenario, defs, environment, this.deps.manifests).filter(
       (i) => i.severity === 'error',
     );

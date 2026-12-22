@@ -1,0 +1,197 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, installSample, launch, pick, run, test } from './app.ts';
+
+test('the sample factory runs from first start to trace and reports', async ({ desk: { app, page }, dataDir }) => {
+  await installSample(page);
+  await expect(page.getByText('Simulation', { exact: true })).toBeVisible();
+  await run(page, '성공');
+  await expect(page.locator('[data-testid=node-action][data-state=ok]').first()).toBeVisible();
+
+  await page.getByRole('button', { name: '결과 보기' }).click();
+  await page.getByRole('tab', { name: '단계' }).click();
+  await page
+    .getByTestId('steps')
+    .getByRole('button', { name: /작업지시 전송/ })
+    .click();
+  await expect(page.getByTestId('steps')).toContainText('orderNo');
+  await page.getByRole('tab', { name: '흐름 추적' }).click();
+  const sequence = page.getByTestId('sequence');
+  for (const lane of ['Workbench', 'MES', 'Robot Cell', 'Line PLC', 'ERP'])
+    await expect(sequence.getByText(lane, { exact: true })).toBeVisible();
+  await sequence.getByRole('button', { name: /work-orders/ }).click();
+  await expect(page.getByTestId('message-detail')).toContainText('DOOR-FR');
+
+  for (const [button, format] of [
+    ['HTML 보고서', 'html'],
+    ['Excel 보고서', 'xlsx'],
+  ] as const) {
+    const file = join(dataDir, `report.${format}`);
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: path });
+    }, file);
+    await page.getByRole('button', { name: button }).click();
+    await expect(page.getByText(file)).toBeVisible({ timeout: 20_000 });
+    const bytes = readFileSync(file);
+    expect(bytes.length).toBeGreaterThan(2000);
+    if (format === 'html') expect(bytes.toString()).toContain('작업지시 전송');
+    else expect(bytes.subarray(0, 2).toString()).toBe('PK');
+  }
+});
+
+test('faults, disconnection and a mapping scenario recover as designed', async ({ desk: { page } }) => {
+  await installSample(page);
+  await page.getByLabel('시나리오', { exact: true }).click();
+  await page.getByRole('option').nth(1).click();
+  await run(page, '성공', 60_000);
+  await page.getByRole('button', { name: '결과 보기' }).click();
+  await page.getByRole('tab', { name: '메시지' }).click();
+  await page.getByLabel('오류·장애만').click();
+  await expect(page.getByTestId('messages').getByRole('button').first()).toBeVisible();
+});
+
+test('a scenario built by hand: systems, virtual server, designer, branch, loop, save and reopen', async ({
+  dataDir,
+}) => {
+  const first = await launch(dataDir);
+  let page = first.page;
+  await page.getByRole('button', { name: '빈 시나리오 만들기' }).click();
+  await expect(page.getByTestId('node-end')).toBeVisible();
+  await expect(page.getByTestId('add-action')).toBeDisabled();
+
+  // A system with one virtual REST channel and a rule.
+  await page.getByTestId('nav-systems').click();
+  await page.getByRole('button', { name: '새 시스템' }).click();
+  await page.getByLabel('이름', { exact: true }).fill('창고');
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await page.getByRole('main').getByRole('button', { name: '새 채널' }).last().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'REST API' }).click();
+  await page.getByLabel('포트 *').fill('18099');
+  await page.getByRole('tab', { name: '가상 시스템의 동작' }).click();
+  await page.getByRole('button', { name: '규칙 추가' }).click();
+  await page.getByLabel('상태 코드').fill('200');
+  await page.getByLabel('내용', { exact: true }).fill('{"stock": {{request.payload.qty}}}');
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await page.getByRole('tab', { name: '접속과 형식' }).click();
+  await page.getByRole('button', { name: '연결 확인' }).click();
+  await expect(page.getByText(/연결됐습니다/)).toBeVisible();
+
+  // start → loop(3) → request → check, and back; loop done → end
+  await page.getByTestId('nav-designer').click();
+  const inspector = page.getByTestId('inspector');
+  await page.getByTestId('node-start').click();
+  await page.getByTestId('add-loop').click();
+  await inspector.getByLabel('개수').fill('3');
+  await page.getByTestId('node-loop').click();
+  await page.getByTestId('add-action').click();
+  await pick(page, '메서드', 'POST', inspector);
+  await inspector.getByLabel('경로').fill('/stock');
+  await inspector.getByLabel('내용', { exact: true }).fill('{"qty": {{loop.index}}}');
+  await inspector.getByRole('button', { name: '확인 추가' }).click();
+  await inspector.getByLabel('값의 위치').fill('payload.stock');
+  await inspector.getByLabel('기댓값').fill('{{loop.index}}');
+  // The body has to lead back to the loop, and the designer says so until it does.
+  await expect(page.getByTestId('issues')).toContainText('확인할 것');
+  await expect(page.getByRole('button', { name: '실행', exact: true })).toBeDisabled();
+  const from = page.getByTestId('node-action').locator('.source');
+  const to = page.getByTestId('node-loop').locator('.target');
+  await from.hover();
+  await page.mouse.down();
+  const box = (await to.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y - 30, { steps: 8 });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.getByTestId('issues')).toContainText('실행할 수 있습니다');
+
+  // Undo and redo cover the drawing too.
+  await page.getByRole('button', { name: '되돌리기' }).click();
+  await expect(page.getByTestId('issues')).toContainText('확인할 것');
+  await page.getByRole('button', { name: '다시 하기' }).click();
+  await run(page, '성공');
+  await expect(page.getByTestId('node-action')).toContainText('3');
+
+  // A failing check is reported on the node and in the result.
+  await page.getByTestId('node-action').click();
+  await inspector.getByLabel('기댓값').fill('99');
+  await run(page, '실패');
+  await expect(page.locator('[data-testid=node-action][data-state=bad]')).toBeVisible();
+  await page.getByRole('button', { name: '결과 보기' }).click();
+  await expect(page.getByTestId('first-error')).toBeVisible();
+  await first.app.close();
+  expect(first.problems).toEqual([]);
+
+  // Everything is still there after a restart.
+  const second = await launch(dataDir);
+  page = second.page;
+  await expect(page.getByTestId('node-action')).toContainText('/stock');
+  await page.getByTestId('nav-runs').click();
+  await expect(page.getByTestId('run-item')).toHaveCount(2);
+  await second.app.close();
+});
+
+test('unsaved work, language, theme and environment modes', async ({ desk: { page } }) => {
+  await installSample(page);
+  await page.getByTestId('add-delay').click();
+  await expect(page.getByText('저장 안 됨')).toBeVisible();
+  await page.getByTestId('nav-environments').click();
+  await page.getByRole('dialog').getByRole('button', { name: '취소' }).click();
+  await page.keyboard.press('Control+s');
+  await expect(page.getByText('저장 안 됨')).toBeHidden();
+
+  await page.getByTestId('nav-environments').click();
+  await page.getByRole('button', { name: /전부 가상/ }).click();
+  await page.getByRole('radio', { name: /Hybrid/ }).click();
+  await page.getByRole('radiogroup', { name: 'Result DB' }).getByRole('radio', { name: '실제' }).click();
+  await expect(page.getByRole('radiogroup', { name: 'Result DB' }).getByRole('radio', { name: '실제' })).toBeChecked();
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('저장했습니다').first()).toBeVisible();
+
+  await page.getByTestId('nav-settings').click();
+  await pick(page, '테마', '어둡게');
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await pick(page, '언어', 'English');
+  await expect(page.getByTestId('nav-designer')).toHaveText('Scenarios');
+});
+
+test('the window has no way out of the sandbox', async ({ dataDir }) => {
+  const { app, page } = await launch(dataDir);
+  const seen = await page.evaluate(async () => {
+    const tries = {
+      node: typeof (globalThis as { require?: unknown }).require + typeof (globalThis as { process?: unknown }).process,
+      api: Object.keys(window.workbench).sort().join(),
+      network: await fetch('http://127.0.0.1:1').then(
+        () => 'open',
+        () => 'blocked',
+      ),
+      evaluated: '',
+      unknown: await window.workbench.invoke('exportReport' as never, null as never),
+      bad: await window.workbench.invoke('run.start', { scenarioId: 1 } as never),
+    };
+    try {
+      tries.evaluated = String(new Function('return 1')());
+    } catch {
+      tries.evaluated = 'blocked';
+    }
+    return tries;
+  });
+  expect(seen.node).toBe('undefinedundefined');
+  expect(seen.api).toBe('invoke,on');
+  expect(seen.evaluated).toBe('blocked');
+  expect(seen.unknown).toMatchObject({ ok: false, error: { code: 'unknownRequest' } });
+  expect(seen.bad).toMatchObject({ ok: false, error: { code: 'invalidInput' } });
+  const preferences = await app.evaluate(({ BrowserWindow }) =>
+    (
+      BrowserWindow.getAllWindows()[0]!.webContents as unknown as { getLastWebPreferences(): object }
+    ).getLastWebPreferences(),
+  );
+  expect(preferences).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false });
+  expect(seen.network).toBe('blocked');
+  await page.evaluate(() => window.open('https://example.com'));
+  await page.evaluate(() => {
+    location.href = 'https://example.com';
+  });
+  await page.waitForTimeout(300);
+  expect(app.windows()).toHaveLength(1);
+  expect(page.url()).toMatch(/^app:\/\/workbench/);
+  await app.close();
+});

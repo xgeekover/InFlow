@@ -29,6 +29,7 @@
     "package:mac": "npm run build && electron-builder --mac"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.24.0",
     "@platformatic/kafka": "^2.23.0",
     "drizzle-orm": "^0.45.4",
     "mqtt": "^5.18.1",

@@ -14,15 +14,15 @@ import {
 
 /** A working factory to start from. Everything runs on this PC except the third scenario. */
 
-type NodeSpec = [kind: NodeKind, label: string, x: number, y: number, data?: Record<string, unknown>];
+type NodeSpec = [kind: NodeKind, label: string, step: number, lane: number, data?: Record<string, unknown>];
 function graph(nodes: Record<string, NodeSpec>, edges: string[]): FlowGraph {
   return FlowGraph.parse({
-    nodes: Object.entries(nodes).map(([id, [kind, label, x, y, data = {}]]) => ({
+    nodes: Object.entries(nodes).map(([id, [kind, label, step, lane, data = {}]]) => ({
       id,
       kind,
       label,
-      x: x * 250,
-      y: y * 130,
+      x: lane * 260,
+      y: step * 130,
       data,
     })),
     edges: edges.map((e) => {

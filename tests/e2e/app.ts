@@ -1,0 +1,53 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { test as base, type ElectronApplication, _electron as electron, expect, type Page } from '@playwright/test';
+
+const root = resolve(import.meta.dirname, '../..');
+
+export async function launch(dataDir: string): Promise<{ app: ElectronApplication; page: Page; problems: string[] }> {
+  const args = [root, `--data-dir=${dataDir}`];
+  // Containers and CI have no user namespaces for Chromium's sandbox.
+  if (process.platform === 'linux') args.unshift('--no-sandbox');
+  const packaged = process.env.WB_EXECUTABLE;
+  const app = await electron.launch({
+    executablePath: packaged ?? (createRequire(import.meta.url)('electron') as unknown as string),
+    args: packaged ? args.filter((a) => a !== root) : args,
+  });
+  const page = await app.firstWindow();
+  const problems: string[] = [];
+  page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+  page.on('pageerror', (e) => problems.push(e.message));
+  return { app, page, problems };
+}
+
+/** A fresh app per test. Any error in the console fails the test. */
+export const test = base.extend<{ dataDir: string; desk: { app: ElectronApplication; page: Page } }>({
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright requires a destructured argument
+  dataDir: async ({}, use) => {
+    const dir = mkdtempSync(join(tmpdir(), 'wb-e2e-'));
+    await use(dir);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  },
+  desk: async ({ dataDir }, use) => {
+    const { app, page, problems } = await launch(dataDir);
+    await use({ app, page });
+    await app.close();
+    expect(problems).toEqual([]);
+  },
+});
+export { expect };
+
+export async function pick(page: Page, label: string | RegExp, option: string | RegExp, within = page.locator('body')) {
+  await within.getByLabel(label, { exact: true }).click();
+  await page.getByRole('option', { name: option }).click();
+}
+export async function installSample(page: Page) {
+  await page.getByRole('button', { name: '샘플 공장 불러오기' }).click();
+  await expect(page.getByTestId('node-start')).toBeVisible();
+}
+export async function run(page: Page, status: '성공' | '실패', timeout = 30_000) {
+  await page.getByRole('button', { name: '실행', exact: true }).click();
+  await expect(page.getByTestId('run-state')).toContainText(status, { timeout });
+}
