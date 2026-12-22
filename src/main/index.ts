@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, Menu, net, protocol, session } from 'electron';
+import { Background } from './background.ts';
 import { EngineProcess } from './engine-process.ts';
 import { registerIpc } from './ipc.ts';
 import { SecretVault } from './secret-vault.ts';
@@ -58,17 +59,24 @@ async function start() {
   registerIpc(engine, vault, isTrusted);
   createWindow();
   engine.start();
+  const tray = new Background(engine, () => {
+    const [window] = BrowserWindow.getAllWindows();
+    if (window) window.show();
+    else createWindow();
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
   app.on('second-instance', () => {
     const [window] = BrowserWindow.getAllWindows();
-    if (window?.isMinimized()) window.restore();
-    window?.focus();
+    if (!window) return createWindow();
+    if (window.isMinimized()) window.restore();
+    window.focus();
   });
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    // On macOS an app without windows stays anyway.
+    if (process.platform !== 'darwin' && !tray.keepRunning()) app.quit();
   });
   let stopped = false;
   // Not `before-quit`: the user may still decide to stay because of unsaved changes.

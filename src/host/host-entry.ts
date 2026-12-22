@@ -28,6 +28,8 @@ const rpc: Rpc = new Rpc(
       storage.saveSecret(id, label, ciphertext),
     exportReport: (p: { runId: string; format: 'html' | 'xlsx'; language: 'ko' | 'en'; path: string }) =>
       plane.exportReport(p.runId, p.format, p.language, p.path),
+    installPlugin: (path: string) => plane.plugins.install(path),
+    setFilesRoot: (path: string) => plane.setFilesRoot(path),
     shutdown: async () => {
       await plane.stop();
       await stop();
@@ -55,8 +57,9 @@ port.on('message', (e) => {
   const [line] = e.ports;
   // A new line to the data process, at the start and after it had to be started again.
   if (line) {
-    const receive = data.attach({ postMessage: (m) => line.postMessage(m) });
+    const receive = data.attach({ postMessage: (m) => line.postMessage(m) }, line);
     line.on('message', (m) => receive(m.data));
+    line.on('close', () => data.detach(line));
     line.start();
   } else rpc.receive(e.data);
 });

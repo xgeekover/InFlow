@@ -26,6 +26,7 @@ import { HostContext } from './context.ts';
 import type { DataEvents } from './data-plane.ts';
 import { EndpointPool, type Lease } from './endpoint-pool.ts';
 import { dedicated, SharedWorkers } from './executor.ts';
+import { Plugins } from './plugins.ts';
 import type { DataLink } from './jobs.ts';
 import { Lines } from './lines.ts';
 import { Loads } from './loads.ts';
@@ -72,7 +73,7 @@ export interface ControlPlaneDeps {
   dataDir: string;
 }
 
-type HostRequest = Exclude<RequestName, 'secret.save' | 'secret.status' | 'report.export'>;
+type HostRequest = Exclude<RequestName, 'secret.save' | 'secret.status' | 'report.export' | 'plugin.install' | 'files.choose'>;
 
 /** Use cases of the app. Runs in the engine process, away from the UI. */
 export class ControlPlane {
@@ -85,6 +86,8 @@ export class ControlPlane {
   private readonly workers: SharedWorkers;
   private workflows!: WorkflowRuntime;
   private schedules!: Schedules;
+  private readonly manifests: AdapterManifest[];
+  readonly plugins: Plugins;
   private readonly streams: Streams;
   private readonly lines: Lines;
   private readonly loads: Loads;
@@ -94,9 +97,12 @@ export class ControlPlane {
 
   constructor(deps: ControlPlaneDeps) {
     this.deps = deps;
+    this.manifests = [...deps.manifests];
+    this.plugins = new Plugins(deps.dataDir, deps.storage, this.manifests);
     this.pool = new EndpointPool({
       manifest: (p) => this.ctx.manifest(p),
-      peerConfig: deps.peerConfig,
+      peerConfig: (p, c) => this.plugins.peer(p, c) ?? deps.peerConfig(p, c),
+      plugin: (p) => this.plugins.ref(p),
       resolveSecrets: (ids) => this.secrets(ids),
       create: (spec, events) => new WorkerEndpoint(spec, events),
       onTrace: (messages) => this.show(messages),
@@ -106,7 +112,7 @@ export class ControlPlane {
     this.ctx = new HostContext({
       storage: deps.storage,
       pool: this.pool,
-      manifests: deps.manifests,
+      manifests: this.manifests,
       dataDir: deps.dataDir,
       emit: (name, data) => {
         // Hundreds of workflows can run at once; only the one on the screen reports every step.
@@ -185,6 +191,7 @@ export class ControlPlane {
     const { storage, dataDir } = this.deps;
     mkdirSync(dataDir, { recursive: true });
     await this.ctx.loadSettings();
+    await this.plugins.start();
     await storage.abortStaleRuns();
     const cipher = await openStateCipher(dataDir, {
       load: async () => {
@@ -286,7 +293,7 @@ export class ControlPlane {
   // ---- requests ----------------------------------------------------------------------------
 
   readonly handlers: { [K in HostRequest]: (input: never, signal: AbortSignal) => Promise<Responses[K]> } = {
-    'catalog.manifests': async () => this.deps.manifests,
+    'catalog.manifests': async () => this.manifests,
     'entity.list': async ({ kind }: { kind: EntityKind }) =>
       this.deps.storage.list(kind) as Promise<EntityOf<EntityKind>[]>,
     'entity.save': async ({ kind, value }: { kind: EntityKind; value: EntityOf<EntityKind> }) => {
@@ -472,6 +479,15 @@ export class ControlPlane {
       await this.loads.stop(loadTestId);
       return null;
     },
+    'plugin.list': async () => this.plugins.list(),
+    'plugin.enable': async ({ name, on }: { name: string; on: boolean }) => {
+      await this.plugins.enable(name, on);
+      return this.plugins.list();
+    },
+    'plugin.remove': async ({ name }: { name: string }) => {
+      await this.plugins.remove(name);
+      return this.plugins.list();
+    },
     'monitor.now': async () => this.monitor.now(),
     'monitor.history': async ({ subject, since }: { subject: string; since: number }) =>
       this.monitor.history(subject, since),
@@ -524,11 +540,11 @@ export class ControlPlane {
         await this.aiKey(ai.secretId),
         prompt,
         defs,
-        this.deps.manifests,
+        this.manifests,
         language,
         signal,
       );
-      return { scenario, issues: validateFlow(scenario, defs, null, this.deps.manifests) };
+      return { scenario, issues: validateFlow(scenario, defs, null, this.manifests) };
     },
     'sample.install': async () => {
       for (const [kind, items] of SAMPLE) for (const item of items) await this.deps.storage.save(kind, item as never);
@@ -541,6 +557,10 @@ export class ControlPlane {
     return secretId ? ((await this.secrets([secretId]))[secretId] ?? '') : '';
   }
 
+  /** Main asks the user for the folder, so the UI alone can never choose one. */
+  async setFilesRoot(path: string): Promise<Settings> {
+    return this.ctx.saveSettings({ filesRoot: path });
+  }
   /** Main asks for the path first, so this is not part of the UI's request list. */
   async exportReport(runId: string, format: 'html' | 'xlsx', language: 'ko' | 'en', path: string): Promise<void> {
     const { run, snapshot } = await this.deps.storage.run(runId);

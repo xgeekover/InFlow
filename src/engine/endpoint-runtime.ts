@@ -1,3 +1,4 @@
+import type { PluginRef } from '../core/plugin.ts';
 import type { MessageCodec } from '../core/codec.ts';
 import { createCodec } from '../core/codec.ts';
 import { evaluateGroup } from '../core/condition.ts';
@@ -39,6 +40,8 @@ export interface EndpointSpec {
   mappings: Mapping[];
   variables: Record<string, string>;
   dataDir: string;
+  /** Set when the protocol comes from a plugin. */
+  plugin?: PluginRef;
 }
 
 const now = () => performance.timeOrigin + performance.now();

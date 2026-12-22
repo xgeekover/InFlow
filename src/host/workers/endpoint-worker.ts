@@ -1,5 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { loadAdapter } from '../../adapters/registry.ts';
+import { loadFor } from '../../adapters/registry.ts';
 import { EndpointRuntime, type EndpointSpec } from '../../engine/endpoint-runtime.ts';
 import type { ExecuteRequest } from '../../engine/types.ts';
 import type { FaultSpec, TraceMessage } from '../../shared/model.ts';
@@ -25,7 +25,7 @@ function flush() {
 let runtime: EndpointRuntime | null = null;
 const rpc = new Rpc(port, {
   open: async () => {
-    const adapter = await loadAdapter(spec.channel.protocol);
+    const adapter = await loadFor(spec);
     runtime = new EndpointRuntime(spec, adapter, {
       trace: (messages) => {
         batch.push(...messages);

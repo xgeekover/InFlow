@@ -1,4 +1,4 @@
-import { loadAdapter } from '../../adapters/registry.ts';
+import { loadFor } from '../../adapters/registry.ts';
 import { PipelineRuntime } from '../../stream/pipeline.ts';
 import type { PipelineJob, StreamFault } from '../../stream/types.ts';
 import { serveJob } from './job-worker.ts';
@@ -12,7 +12,7 @@ serveJob<PipelineJob>((job, port) => {
       trace: (messages) => port.report('trace', messages),
       startWorkflows: (requests, signal) => port.ask('startWorkflows', requests, signal),
     },
-    loadAdapter,
+    loadFor,
   );
   void runtime.ended.then((reason) => port.report('failed', reason));
   return {

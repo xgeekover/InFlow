@@ -82,6 +82,7 @@ export class HostContext {
     const next = Settings.parse({ ...this.current, ...changes });
     await this.storage.setSetting('app', next);
     this.current = next;
+    this.emit('settings.changed', next);
     return next;
   }
 }

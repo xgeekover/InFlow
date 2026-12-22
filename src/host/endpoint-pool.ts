@@ -1,3 +1,4 @@
+import type { PluginRef } from '../core/plugin.ts';
 import type { AdapterManifest, Config } from '../core/port.ts';
 import { normalizeConfig } from '../core/port.ts';
 import { renderText } from '../core/template.ts';
@@ -11,6 +12,8 @@ import { AppError } from '../shared/rpc.ts';
 export interface PoolDeps {
   manifest(protocol: string): AdapterManifest;
   peerConfig(protocol: string, simulatorConfig: Config): Config;
+  /** Where the code of a protocol is, when it comes from a plugin. */
+  plugin?(protocol: string): PluginRef | undefined;
   resolveSecrets(ids: string[]): Promise<Record<string, string>>;
   create(spec: EndpointSpec, events: EndpointEvents): EndpointHandle;
   /** Messages that belong to nobody who holds the connection. */
@@ -225,7 +228,9 @@ export class EndpointPool {
       if (derived.problems.length > 0) throw new Error(derived.problems.join('; '));
       config = derived.config;
     }
+    const plugin = this.deps.plugin?.(channel.protocol);
     return {
+      ...(plugin ? { plugin } : {}),
       channel,
       side,
       config,

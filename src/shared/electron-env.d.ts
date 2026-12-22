@@ -10,5 +10,6 @@ declare namespace NodeJS {
 interface MessagePortLike {
   postMessage(message: unknown): void;
   on(event: 'message', listener: (e: { data: unknown }) => void): void;
+  on(event: 'close', listener: () => void): void;
   start(): void;
 }

@@ -2,7 +2,16 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { EventName, FlowCraftApi } from '../shared/ipc.ts';
 
 // Written out here because a sandboxed preload cannot load other modules.
-const EVENTS: EventName[] = ['run.progress', 'run.finished', 'endpoint.status', 'host.status'];
+const EVENTS: EventName[] = [
+  'run.progress',
+  'run.finished',
+  'endpoint.status',
+  'host.status',
+  'workflow.schedule',
+  'pipeline.problem',
+  'monitor',
+  'settings.changed',
+];
 
 const api: FlowCraftApi = {
   invoke: (name, input) => ipcRenderer.invoke('flowcraft', name, input ?? null),

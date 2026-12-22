@@ -143,6 +143,13 @@ export const REQUESTS = {
   'line.stop': z.object({ lineId: Id }),
   'load.start': z.object({ loadTestId: Id, environmentId: Id.nullable() }),
   'load.stop': z.object({ loadTestId: Id }),
+  'plugin.list': z.null(),
+  /** Main asks for the folder and warns about what a plugin can do. */
+  'plugin.install': z.null(),
+  'plugin.enable': z.object({ name: z.string().max(60), on: z.boolean() }),
+  'plugin.remove': z.object({ name: z.string().max(60) }),
+  /** Main asks for the folder that file steps can reach. */
+  'files.choose': z.null(),
   'monitor.now': z.null(),
   'monitor.history': z.object({ subject: z.string().max(200), since: z.number().min(0) }),
   'run.cancel': z.object({ runId: Id }),
@@ -222,6 +229,11 @@ export interface Responses {
   'line.stop': null;
   'load.start': { runId: string };
   'load.stop': null;
+  'plugin.list': PluginInfo[];
+  'plugin.install': PluginInfo | null;
+  'plugin.enable': PluginInfo[];
+  'plugin.remove': PluginInfo[];
+  'files.choose': Settings;
   'monitor.now': MonitorSnapshot;
   'monitor.history': MetricPoint[];
   'run.cancel': null;
@@ -375,6 +387,18 @@ export interface MonitorSnapshot {
 /** One point of a curve. */
 export type MetricPoint = { ts: number } & Record<string, number>;
 
+export interface PluginInfo {
+  name: string;
+  protocol: string;
+  enabled: boolean;
+  version: string;
+  label: string;
+  description: string;
+  author: string;
+  operations: string[];
+  problem: string;
+}
+
 export interface NodeProgress {
   running: number;
   passed: number;
@@ -386,6 +410,7 @@ export interface NodeProgress {
 export interface Events {
   'run.progress': { runId: string; nodes: Record<string, NodeProgress>; messages: number; elapsedMs: number };
   'run.finished': { runId: string; kind: RunKind; status: RunStatus; error: string };
+  'settings.changed': Settings;
   monitor: MonitorSnapshot;
   /** A stream of the app that could not start yet. */
   'pipeline.problem': { pipelineId: string; error: string };
@@ -401,6 +426,7 @@ export const EVENT_NAMES: EventName[] = [
   'workflow.schedule',
   'pipeline.problem',
   'monitor',
+  'settings.changed',
   'endpoint.status',
   'host.status',
 ];

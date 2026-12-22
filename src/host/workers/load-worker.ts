@@ -1,4 +1,4 @@
-import { loadAdapter } from '../../adapters/registry.ts';
+import { loadFor } from '../../adapters/registry.ts';
 import { createCodec } from '../../core/codec.ts';
 import { attachCorrelation } from '../../core/correlation.ts';
 import { Histogram } from '../../core/histogram.ts';
@@ -51,7 +51,7 @@ function sender(part: Extract<LoadPart, { role: 'send' }>, port: Port) {
   };
 
   const connect = async (i: number) => {
-    const adapter = await loadAdapter(spec!.channel.protocol);
+    const adapter = await loadFor(spec!);
     let current: Endpoint;
     const ctx = {
       receive: async () => undefined,
@@ -217,7 +217,7 @@ function listener({ test, endpoint: spec }: Extract<LoadPart, { role: 'listen' }
   const timer = setInterval(() => port.report('arrived', far.take()), REPORT_MS);
   return {
     start: async () => {
-      const adapter = await loadAdapter(spec.channel.protocol);
+      const adapter = await loadFor(spec);
       codec = adapter.manifest.payload === 'bytes' ? createCodec(spec.channel.codec, spec.schemas) : null;
       const key = adapter.manifest.source?.addressKey;
       const config = key && test.measure!.address ? { ...spec.config, [key]: test.measure!.address } : spec.config;

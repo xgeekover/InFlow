@@ -10,6 +10,7 @@ export class DataClient implements DataLink {
   private readonly events: DataEvents;
   private readonly jobs = new Map<string, { job: DataJob; restarts: number }>();
   private rpc: Rpc | null = null;
+  private line: unknown = null;
   private readonly waiting: (() => void)[] = [];
 
   constructor(events: DataEvents) {
@@ -17,7 +18,8 @@ export class DataClient implements DataLink {
   }
 
   /** Called with every new connection. Feed what arrives into the function that comes back. */
-  attach(port: PortLike): (message: unknown) => void {
+  attach(port: PortLike, line: unknown = port): (message: unknown) => void {
+    this.line = line;
     this.rpc?.close(new AppError('dataStopped', 'The data process stopped'));
     const rpc = new Rpc(port, {
       ask: (p: { id: string; method: string; params: unknown }, signal: AbortSignal) =>
@@ -57,7 +59,9 @@ export class DataClient implements DataLink {
     };
     again();
   }
-  detach() {
+  /** The line is gone. A newer one may be there already. */
+  detach(line: unknown) {
+    if (this.line !== line) return;
     this.rpc?.close(new AppError('dataStopped', 'The data process stopped'));
     this.rpc = null;
   }

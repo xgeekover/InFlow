@@ -6,6 +6,7 @@ files:
   - out/**
   - drizzle/**
   - package.json
+  - build/icon.png
   - "!**/*.{map,md,markdown,ts,cts,mts,tsbuildinfo}"
   - "!**/{test,tests,__tests__,example,examples,docs,.github}/**"
   # Every driver runs as plain JavaScript, so the same package works on every OS and CPU.

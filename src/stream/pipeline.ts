@@ -8,6 +8,7 @@ import { Histogram, type HistogramData } from '../core/histogram.ts';
 import { applyMapping } from '../core/mapping.ts';
 import type { ProtocolAdapter } from '../core/port.ts';
 import { renderPayload, renderRecord, renderValue, type Scope, toText } from '../core/template.ts';
+import type { EndpointSpec } from '../engine/endpoint-runtime.ts';
 import { Masker, maskHeaders } from '../engine/masking.ts';
 import type { FaultSpec, FlowNode, NodeOf, TraceMessage } from '../shared/model.ts';
 import { GroupToken, Progress, type Token } from './progress.ts';
@@ -77,7 +78,7 @@ interface Output {
 export class PipelineRuntime {
   private readonly job: PipelineJob;
   private readonly link: StreamLink;
-  private readonly adapters: (protocol: string) => Promise<ProtocolAdapter>;
+  private readonly adapters: (spec: EndpointSpec) => Promise<ProtocolAdapter>;
   private readonly index: GraphIndex;
   private readonly store: StreamStore;
   private readonly masker = new Masker();
@@ -109,7 +110,7 @@ export class PipelineRuntime {
   readonly ended: Promise<string>;
   private end!: (reason: string) => void;
 
-  constructor(job: PipelineJob, link: StreamLink, adapters: (protocol: string) => Promise<ProtocolAdapter>) {
+  constructor(job: PipelineJob, link: StreamLink, adapters: (spec: EndpointSpec) => Promise<ProtocolAdapter>) {
     this.job = job;
     this.link = link;
     this.adapters = adapters;
@@ -246,7 +247,7 @@ export class PipelineRuntime {
     const { node } = input;
     const { pipeline } = this.job;
     const spec = this.job.endpoints[node.id]!;
-    const adapter = await this.adapters(spec.channel.protocol);
+    const adapter = await this.adapters(spec);
     const source = createSource({
       nodeId: node.id,
       data: node.data,
@@ -622,7 +623,7 @@ export class PipelineRuntime {
 
   private async addSink(node: NodeOf<'sink'>) {
     const spec = this.job.endpoints[node.id]!;
-    const adapter = await this.adapters(spec.channel.protocol);
+    const adapter = await this.adapters(spec);
     const sink = new Sink({
       node,
       spec,
