@@ -229,7 +229,7 @@ describe('MQTT on a real broker', () => {
           },
           lost: () => {},
           dataDir: '',
-          oneAtATime: true,
+          paced: true,
           session: `test-${run}`,
         },
       );

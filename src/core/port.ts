@@ -111,10 +111,10 @@ export interface EndpointContext {
   /** Directory the adapter may keep files in, such as OPC UA certificates. */
   dataDir: string;
   /**
-   * Read nothing more from the connection until `receive` has resolved. Set by streams, where
-   * that is what slows down the sender.
+   * Stop reading from the connection while many calls of `receive` have not resolved. Set by
+   * streams, where that is what slows down the sender.
    */
-  oneAtATime?: boolean;
+  paced?: boolean;
   /**
    * A name that stays the same over restarts. Where the other side can keep messages for a client
    * that is away, it should do so under this name. Set by streams.

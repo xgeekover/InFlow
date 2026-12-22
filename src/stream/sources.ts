@@ -154,7 +154,7 @@ class InboxReader implements Source {
       receive: (m: Inbound) => this.receive(m),
       lost: (reason: string) => deps.lost(reason),
       dataDir: spec.dataDir,
-      oneAtATime: true,
+      paced: true,
       session: `flowcraft-${store.installation().slice(0, 13)}-${deps.nodeId}`,
     };
     if (data.listen && !adapter.createSimulator) throw new Error(`${adapter.manifest.label} cannot listen`);
@@ -166,7 +166,8 @@ class InboxReader implements Source {
   private async receive(m: Inbound): Promise<OperationResult | undefined> {
     const { deps } = this;
     if (this.closed) throw new NotKept('The stream is not receiving');
-    if (this.waiting + this.arrivals.length >= deps.settings.inboxSize) {
+    // Nobody overtakes those that wait already.
+    if (this.room.length > 0 || this.waiting + this.arrivals.length >= deps.settings.inboxSize) {
       if (deps.data.overflow === 'dropNewest') {
         deps.dropped(1);
         return { status: '503', headers: {} };

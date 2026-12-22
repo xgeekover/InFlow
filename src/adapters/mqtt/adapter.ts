@@ -10,6 +10,7 @@ import type {
   ProtocolAdapter,
 } from '../../core/port.ts';
 import { listOf, tlsOptions } from '../fields.ts';
+import { Pending } from '../inbox.ts';
 import { mqttManifest } from './manifest.ts';
 
 type Qos = 0 | 1 | 2;
@@ -63,17 +64,33 @@ class MqttEndpoint implements Endpoint {
       return ctx.receive({ operation: 'message', address: topic, headers, payload: body });
     };
     // Before the connection is there: a broker with a session sends what it kept at once.
-    if (ctx.oneAtATime)
-      // It gets its acknowledgement, and sends more, only when the message was taken care of. One
-      // that was not is never acknowledged, so it comes again with the next connection.
-      client.handleMessage = (packet, done) => {
+    if (ctx.paced) {
+      const pending = new Pending();
+      const acknowledge = (client as unknown as { _sendPacket(p: object): void })._sendPacket.bind(client);
+      client.handleMessage = (packet, next) => {
         const m = packet as IPublishPacket;
-        receive(m.topic, m.payload as Buffer, m).then(
-          () => done(),
-          (e: Error) => done(e),
-        );
+        pending.add();
+        // The library acknowledges before it goes on, one message at a time. Many are saved together
+        // here, so it goes on at once, and each acknowledgement follows when its message is safe. One
+        // that could not be kept gets none, so it comes again with the next connection.
+        const later = m.qos === 1;
+        const kept = receive(m.topic, m.payload as Buffer, m).finally(() => pending.done());
+        if (m.qos === 2)
+          kept.then(
+            () => next(),
+            (e: Error) => next(e),
+          );
+        else {
+          kept.then(
+            () => {
+              if (later && client.connected) acknowledge({ cmd: 'puback', messageId: m.messageId, reasonCode: 0 });
+            },
+            () => {},
+          );
+          pending.whenFree(() => next(later ? new Error('acknowledged later') : undefined));
+        }
       };
-    else client.on('message', (topic, body, packet) => void receive(topic, body, packet));
+    } else client.on('message', (topic, body, packet) => void receive(topic, body, packet));
     try {
       await new Promise<void>((resolve, reject) => {
         client.once('connect', () => resolve());

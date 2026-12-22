@@ -10,7 +10,7 @@ import type {
 } from '../../core/port.ts';
 import { Exchange } from '../exchange.ts';
 import { tlsOptions } from '../fields.ts';
-import { OneAtATime } from '../inbox.ts';
+import { Paced } from '../inbox.ts';
 import { FrameReader, type Framing, frame } from './framing.ts';
 import { tcpManifest } from './manifest.ts';
 
@@ -63,7 +63,7 @@ class TcpClient implements Endpoint {
     socket.setNoDelay(true);
     const receive = (body: Buffer) =>
       this.ctx.receive({ operation: 'message', address: this.peer(), headers: {}, payload: body });
-    const inbox = this.ctx.oneAtATime ? new OneAtATime(socket, receive) : null;
+    const inbox = this.ctx.paced ? new Paced(socket, receive) : null;
     socket.on('data', (chunk: Buffer) => {
       try {
         for (const body of reader.push(chunk))
@@ -125,7 +125,7 @@ class TcpSimulator implements Endpoint {
           payload: body,
           replyTo: id,
         });
-      const inbox = this.ctx.oneAtATime ? new OneAtATime(socket, receive) : null;
+      const inbox = this.ctx.paced ? new Paced(socket, receive) : null;
       socket.on('data', (chunk: Buffer) => {
         try {
           for (const body of reader.push(chunk))

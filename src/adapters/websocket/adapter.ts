@@ -9,7 +9,7 @@ import type {
 } from '../../core/port.ts';
 import { Exchange } from '../exchange.ts';
 import { tlsOptions } from '../fields.ts';
-import { OneAtATime } from '../inbox.ts';
+import { Paced } from '../inbox.ts';
 import { websocketManifest } from './manifest.ts';
 
 const SENT: OperationResult = { status: 'sent', headers: {} };
@@ -54,7 +54,7 @@ class WebSocketClient implements Endpoint {
     });
     const receive = (body: Buffer) =>
       this.ctx.receive({ operation: 'message', address: String(config.url), headers: {}, payload: body });
-    const inbox = this.ctx.oneAtATime ? new OneAtATime(socket, receive) : null;
+    const inbox = this.ctx.paced ? new Paced(socket, receive) : null;
     socket.on('message', (data) => {
       const body = bytesOf(data);
       if (inbox) inbox.push(body);
@@ -115,7 +115,7 @@ class WebSocketSimulator implements Endpoint {
       this.sockets.set(id, socket);
       const receive = (body: Buffer) =>
         this.ctx.receive({ operation: 'message', address: path, headers: {}, payload: body, replyTo: id });
-      const inbox = this.ctx.oneAtATime ? new OneAtATime(socket, receive) : null;
+      const inbox = this.ctx.paced ? new Paced(socket, receive) : null;
       socket.on('message', (data) => {
         if (inbox) inbox.push(bytesOf(data));
         else void receive(bytesOf(data));
