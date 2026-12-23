@@ -1,3 +1,4 @@
+import dns from 'node:dns';
 import { join } from 'node:path';
 import {
   AttributeIds,
@@ -7,6 +8,7 @@ import {
   type DataType,
   DataType as DataTypes,
   type DataValue,
+  extractFullyQualifiedDomainName,
   MessageSecurityMode,
   nodesets,
   OPCUACertificateManager,
@@ -31,6 +33,20 @@ import type {
 import { listOf } from '../fields.ts';
 import { opcuaManifest } from './manifest.ts';
 import { fromVariant, toVariant } from './values.ts';
+
+/**
+ * The library asks the network for the full name of this PC before its first connection. Where
+ * nobody answers, as on a Mac that is offline, that takes half a minute. It keeps the name that it
+ * finds the first time, and takes the plain host name when it cannot ask.
+ */
+function useHostName() {
+  const { lookup } = dns;
+  dns.lookup = ((...args: unknown[]) => (args.at(-1) as (e: Error) => void)(new Error('Not asked'))) as typeof lookup;
+  // The question is put before this returns, so nothing else ever meets the replacement.
+  void extractFullyQualifiedDomainName();
+  dns.lookup = lookup;
+}
+useHostName();
 
 async function certificates(dataDir: string, role: 'client' | 'server', acceptUnknown: boolean) {
   const manager = new OPCUACertificateManager({

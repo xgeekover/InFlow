@@ -63,7 +63,11 @@ jobs:
       - run: node tools/self-check.mjs
       # The Intel build, which a Mac with Apple silicon translates.
       - if: "!cancelled() && matrix.target == 'mac'"
-        run: node tools/self-check.mjs dist/mac/InFlow.app/Contents/MacOS/InFlow
+        run: |
+          # Without a certificate macOS takes the two builds for different apps, and would ask a
+          # person whether this one may read the key that the other has made.
+          security delete-generic-password -s 'InFlow Safe Storage'
+          node tools/self-check.mjs dist/mac/InFlow.app/Contents/MacOS/InFlow
       # Without a window setup takes the language of Windows and passes it on to the app.
       - if: matrix.target == 'win'
         shell: pwsh

@@ -11,6 +11,8 @@
 | Linux AppImage | `…-linux-x86_64.AppImage`                            | `chmod +x` 뒤 실행. FUSE가 없으면 `--appimage-extract-and-run`                                         |
 | Debian/Ubuntu  | `…-linux-amd64.deb`                                  | `sudo apt install ./파일.deb`                                                                          |
 
+macOS에서 새 버전으로 바꾼 뒤 키체인의 `InFlow Safe Storage`를 써도 되는지 물으면 "항상 허용"을 고른다. 저장한 비밀번호를 여는 key다. 인증서로 서명하지 않아 macOS가 새 버전을 다른 앱으로 보기 때문에 묻는다.
+
 컨테이너처럼 user namespace가 없는 Linux에서만 `--no-sandbox`가 필요하다.
 
 데이터는 OS의 사용자 앱 데이터 폴더에 저장한다. 다른 곳을 쓰려면 `--data-dir=<폴더>`로 실행한다.
