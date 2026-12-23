@@ -41,7 +41,8 @@ const load = (channelId: string, operation: string, address: string, extra: Reco
     batchSize: 100,
     maxInFlight: 5000,
     stages: [
-      { seconds: 3, rate: Number(rate) / 2 },
+      // The rate climbs in a straight line through a stage, so the last one starts at the full rate.
+      { seconds: 4, rate: Number(rate) },
       { seconds: Number(seconds), rate: Number(rate) },
     ],
     measure: { channelId: 'kafka', address: topics.out, waitMs: 20_000 },
