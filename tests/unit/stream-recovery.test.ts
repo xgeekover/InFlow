@@ -539,9 +539,9 @@ describe('the name that brokers know a stream by', () => {
   it('stays the old one for a stream from before the app was renamed', () => {
     const file = () => join(mkdtempSync(join(tmpdir(), 'fc-')), 's.db');
     const fresh = new StreamStore(file());
-    expect(fresh.brokerName()).toBe('inflow');
+    expect(fresh.brokerName()).toBe('inloop');
     fresh.installation();
-    expect(fresh.brokerName()).toBe('inflow');
+    expect(fresh.brokerName()).toBe('inloop');
     fresh.close();
     const at = file();
     const former = new StreamStore(at);
@@ -551,5 +551,14 @@ describe('the name that brokers know a stream by', () => {
     const again = new StreamStore(at);
     expect(again.brokerName()).toBe('flowcraft');
     again.close();
+    // Versions 2.1.0 to 2.2.1 wrote their name down.
+    const later = file();
+    const inflow = new StreamStore(later);
+    inflow.savePositions({ 'broker-name': 'inflow' });
+    inflow.installation();
+    inflow.close();
+    const now = new StreamStore(later);
+    expect(now.brokerName()).toBe('inflow');
+    now.close();
   });
 });

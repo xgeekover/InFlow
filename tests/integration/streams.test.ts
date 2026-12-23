@@ -24,11 +24,11 @@ const REAL: Record<string, Partial<Channel>> = {
   kafka: { protocol: 'kafka', realConfig: { brokers: BROKERS[0]! } },
   postgresql: {
     protocol: 'postgresql',
-    realConfig: { host: HOST, database: 'inflow', user: 'postgres', password: { $secret: 'pw' } },
+    realConfig: { host: HOST, database: 'inloop', user: 'postgres', password: { $secret: 'pw' } },
   },
   mariadb: {
     protocol: 'mariadb',
-    realConfig: { host: HOST, database: 'inflow', user: 'root', password: { $secret: 'pw' } },
+    realConfig: { host: HOST, database: 'inloop', user: 'root', password: { $secret: 'pw' } },
   },
   mssql: {
     protocol: 'mssql',

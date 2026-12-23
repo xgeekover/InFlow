@@ -57,7 +57,7 @@ export const opcuaManifest: AdapterManifest = {
   simulatorFields: [
     BIND_HOST,
     PORT(48400),
-    field('path', '경로', 'Path', 'string', { default: '/UA/InFlow' }),
+    field('path', '경로', 'Path', 'string', { default: '/UA/InLoop' }),
     field('nodes', 'Node 목록 (NodeId | 형식 | 처음 값)', 'Nodes (NodeId | type | initial value)', 'text', {
       required: true,
       default: 'ns=1;s=PLC1.State | String | IDLE',

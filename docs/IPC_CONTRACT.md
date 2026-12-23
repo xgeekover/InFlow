@@ -4,7 +4,7 @@
 
 ## 규칙
 
-1. Renderer는 `window.inflow.invoke(channel, payload)`와 `window.inflow.on(event, handler)`만 쓴다. preload는 목록에 있는 이름만 통과시킨다.
+1. Renderer는 `window.inloop.invoke(channel, payload)`와 `window.inloop.on(event, handler)`만 쓴다. preload는 목록에 있는 이름만 통과시킨다.
 2. Main은 발신 frame의 origin이 앱 자신인지 확인하고, 채널별 zod schema로 payload를 검사한다. 실패하면 handler를 부르지 않는다.
 3. 응답은 항상 `{ok:true, data}` 또는 `{ok:false, error:{code, message, issues?}}`다. stack trace는 보내지 않는다.
 4. Main ↔ Engine은 `{id, method, params}` / `{id, ok, data|error}` / `{event, data}` 메시지다. Engine ↔ Worker도 같은 RPC 형식을 쓴다. Engine ↔ Data, Engine ↔ Runs는 Main이 건네준 MessagePort로 직접 통신하고 Main을 거치지 않는다.

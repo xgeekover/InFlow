@@ -20,7 +20,7 @@ export async function startControlPlane(dir = mkdtempSync(join(tmpdir(), 'wb-'))
   const events: { name: EventName; data: unknown }[] = [];
   const waiting: (() => void)[] = [];
   const secrets = new Map<string, string>();
-  const { storage, stop } = startStorage(join(dir, 'inflow.db'), () => {});
+  const { storage, stop } = startStorage(join(dir, 'inloop.db'), () => {});
   let data!: DataPlane;
   const plane = new ControlPlane({
     storage,

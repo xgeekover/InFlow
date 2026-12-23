@@ -1,5 +1,5 @@
-appId: io.github.xgeekover.inflow
-productName: InFlow
+appId: io.github.xgeekover.inloop
+productName: InLoop
 directories: { output: dist, buildResources: build }
 # Only the bundle, the database migrations and the libraries that run at run time.
 files:

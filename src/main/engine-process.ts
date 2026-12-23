@@ -10,9 +10,9 @@ const STOP_TIMEOUT = 15_000;
 /** The processes beside the engine may come back as often as they like, but not in a tight circle. */
 const SIDE_WAITS = [0, 1000, 5000, 15_000];
 const METRICS_MS = 1000;
-const ENGINE = 'InFlow Engine';
+const ENGINE = 'InLoop Engine';
 /** What does the heavy work, by the file that is started. */
-const SIDES = { data: 'InFlow Data', runs: 'InFlow Runs' } as const;
+const SIDES = { data: 'InLoop Data', runs: 'InLoop Runs' } as const;
 type SideName = keyof typeof SIDES;
 interface Side {
   child: UtilityProcess | null;

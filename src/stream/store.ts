@@ -131,7 +131,7 @@ export class StreamStore {
       .prepare(
         `INSERT OR IGNORE INTO positions (partition, position)
          SELECT 'broker-name', CASE WHEN EXISTS (SELECT 1 FROM positions WHERE partition = 'installation')
-           THEN 'flowcraft' ELSE 'inflow' END`,
+           THEN 'flowcraft' ELSE 'inloop' END`,
       )
       .run();
     return this.position('broker-name')!;

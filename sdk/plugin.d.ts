@@ -1,5 +1,5 @@
 /**
- * Types for InFlow plugins. Use them from plain JavaScript:
+ * Types for InLoop plugins. Use them from plain JavaScript:
  *
  *   /** @type {import('../../plugin').Plugin} *\/
  *   export default { createClient(config, ctx) { ... } };

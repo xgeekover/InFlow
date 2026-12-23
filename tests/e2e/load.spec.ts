@@ -5,7 +5,7 @@ import { expect, installSample, test } from './app.ts';
 test('the window stays quick while thousands of messages go through', async ({ desk: { page } }) => {
   await installSample(page);
   const scenarioId = await page.evaluate(async () => {
-    const list = await window.inflow.invoke('entity.list', { kind: 'scenarios' });
+    const list = await window.inloop.invoke('entity.list', { kind: 'scenarios' });
     if (!list.ok) throw new Error(list.error.message);
     const base = list.data.find((s) => s.id === 'smp-sc-flow')!;
     const node = (id: string, kind: string, y: number, data: object) =>
@@ -36,7 +36,7 @@ test('the window stays quick while thousands of messages go through', async ({ d
         ].map(([source, target, handle]) => ({ id: `${source}-${handle}`, source, target, handle })),
       },
     };
-    const saved = await window.inflow.invoke('entity.save', { kind: 'scenarios', value });
+    const saved = await window.inloop.invoke('entity.save', { kind: 'scenarios', value });
     if (!saved.ok) throw new Error(JSON.stringify(saved.error));
     return 'load';
   });

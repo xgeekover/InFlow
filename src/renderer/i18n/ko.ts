@@ -1,6 +1,6 @@
 /** Korean is the source of truth for the shape; `en.ts` has to cover every key. */
 const ko = {
-  app: { name: 'InFlow' },
+  app: { name: 'InLoop' },
   nav: {
     monitor: '현황',
     workflow: '업무 흐름',
@@ -57,7 +57,7 @@ const ko = {
     simulation: 'Simulation',
     hybrid: 'Hybrid',
     realHelp: '실제 ERP·MES·PLC에 연결합니다.',
-    simulationHelp: 'InFlow가 모든 시스템을 대신합니다.',
+    simulationHelp: 'InLoop가 모든 시스템을 대신합니다.',
     hybridHelp: '시스템마다 실제와 가상을 고릅니다.',
     useReal: '실제',
     useVirtual: '가상',
@@ -596,7 +596,7 @@ const ko = {
     offset: '경과',
     p95: '95% 응답시간',
     avg: '평균',
-    app: 'InFlow',
+    app: 'InLoop',
     figures: '수치',
     startedBy: '시작한 곳',
     byUser: '직접 실행',

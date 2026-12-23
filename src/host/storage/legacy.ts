@@ -34,6 +34,9 @@ function copy(old: string, part: string) {
   }
   const db = new DatabaseSync(part);
   try {
+    // The default path of a virtual OPC UA server had the name of the app. It keeps its address.
+    db.exec(`UPDATE channels SET virtual_config = json_set(virtual_config, '$.path', '/UA/Workbench')
+      WHERE protocol = 'opcua' AND json_valid(virtual_config) AND coalesce(json_extract(virtual_config, '$.path'), '') = ''`);
     // Runs had no limit there, so the new one must not remove any behind the user's back.
     const { n } = db.prepare('SELECT COUNT(*) AS n FROM runs').get() as { n: number };
     const { keepRuns } = Limits.parse({});

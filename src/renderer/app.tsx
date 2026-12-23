@@ -90,7 +90,7 @@ function Shell() {
         : {};
     }),
   );
-  useEffect(() => window.inflow.on('workflow.schedule', (e) => toast('bad', `${t.error.schedule}: ${e.error}`)), [t]);
+  useEffect(() => window.inloop.on('workflow.schedule', (e) => toast('bad', `${t.error.schedule}: ${e.error}`)), [t]);
   const pending = useStore((s) => s.pending);
   useEffect(() => {
     // The main process turns this into a question before the window closes.

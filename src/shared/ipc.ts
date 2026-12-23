@@ -449,7 +449,7 @@ export const EVENT_NAMES: EventName[] = [
 export type IpcResult<T> =
   { ok: true; data: T } | { ok: false; error: { code: string; message: string; issues?: unknown } };
 
-export interface InFlowApi {
+export interface InLoopApi {
   invoke<K extends RequestName>(name: K, input: RequestInput<K>): Promise<IpcResult<Responses[K]>>;
   on<K extends EventName>(name: K, listener: (data: Events[K]) => void): () => void;
 }

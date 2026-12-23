@@ -23,7 +23,7 @@ const SESSION_SECONDS = 7 * 24 * 3600;
  */
 const nameOf = (session: string | undefined, topics: string[]) =>
   session === undefined
-    ? `inflow-${randomUUID().slice(0, 8)}`
+    ? `inloop-${randomUUID().slice(0, 8)}`
     : `flow-${createHash('sha256')
         .update(JSON.stringify([session, topics]))
         .digest('hex')
