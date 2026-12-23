@@ -1,11 +1,11 @@
 # 테스트 전략
 
-| 층          | 도구                 | 대상                                                                                                    | 실행                                           |
-| ----------- | -------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| Unit        | Vitest               | core 규칙, 그래프 실행, 스트림의 위치·window·중복·복구, 라인, 파일, 스케줄, 프로세스 재시작, 의존성 방향 | `npm test`                                     |
-| Integration | Vitest + Docker      | Adapter ↔ 실제 서버, 실제 Worker, 업무 흐름의 이어 하기, 스트림 강제 종료, 세 모드, Plugin, 보고서       | `npm run env:up` 뒤 `npm run test:integration` |
-| E2E         | Playwright(Electron) | 화면에서 만들고 실행하고 확인하는 전체 흐름, 엔진 강제 종료, 부하 중 화면 응답                           | `npm run test:e2e`                             |
-| Package     | `--self-check`       | 패키징된 실행 파일의 기동, 모든 엔진과 드라이버, 프로세스 강제 종료 뒤 복구, 실제 접속, Offline          | `node tools/self-check.mjs <exe>`              |
+| 층          | 도구                 | 대상                                                                                                     | 실행                                            |
+| ----------- | -------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Unit        | Vitest               | core 규칙, 그래프 실행, 스트림의 위치·window·중복·복구, 라인, 파일, 스케줄, 프로세스 재시작, 의존성 방향 | `npm test`                                      |
+| Integration | Vitest + Docker      | Adapter ↔ 실제 서버, 실제 Worker, 업무 흐름의 이어 하기, 스트림 강제 종료, 세 모드, Plugin, 보고서       | `npm run env:up` 뒤 `npm run test:integration`  |
+| E2E         | Playwright(Electron) | 화면에서 만들고 실행하고 확인하는 전체 흐름, 엔진 강제 종료, 부하 중 화면 응답                           | `npm run test:e2e`                              |
+| Package     | `--self-check`       | 패키징된 실행 파일의 기동, 모든 엔진과 드라이버, 프로세스 강제 종료 뒤 복구, 실제 접속, Offline          | `node tools/self-check.mjs <exe>`               |
 | Performance | `tools/perf`         | 엔진별 처리량, 모두 함께, 장시간                                                                         | `node tools/perf/{stream,workflow,combined}.ts` |
 
 원칙

@@ -34,17 +34,17 @@ Plugin은 새 프로토콜 하나를 더한다. 더한 프로토콜은 시나리
 }
 ```
 
-| 항목              | 뜻                                                                                                          |
-| ----------------- | ----------------------------------------------------------------------------------------------------------- |
-| `name`            | 소문자·숫자·`-`. 프로토콜 이름은 `x-<name>`이 된다                                                          |
-| `simulator`       | `server` 가상 시스템이 포트를 연다 · `client` broker에 붙는다 · `none` 없음                                 |
-| `sharedMedium`    | 실제 시스템이 받는 메시지도 옆에서 볼 수 있다(broker)                                                       |
-| `headers`         | header를 실어 보낼 수 있다. Correlation ID가 header로 간다                                                  |
-| `payload`         | `bytes` 앱이 인코딩한 byte를 준다 · `native` 값을 그대로 준다                                               |
-| `reply`           | `return` 응답이 요청의 결과다 · `send` 응답도 새 메시지다                                                   |
-| `systemOperation` | 규칙 응답과 주기 발행이 쓰는 작업                                                                           |
-| `source`          | 스트림의 입력으로 쓸 때만. `kind`는 `log`(다시 읽을 수 있음), `push`(한 번만 옴), `poll`(물어봄)            |
-| `peer`            | 가상 서버 설정에서 그 서버에 붙는 client 설정을 만든다                                                      |
+| 항목              | 뜻                                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| `name`            | 소문자·숫자·`-`. 프로토콜 이름은 `x-<name>`이 된다                                                         |
+| `simulator`       | `server` 가상 시스템이 포트를 연다 · `client` broker에 붙는다 · `none` 없음                                |
+| `sharedMedium`    | 실제 시스템이 받는 메시지도 옆에서 볼 수 있다(broker)                                                      |
+| `headers`         | header를 실어 보낼 수 있다. Correlation ID가 header로 간다                                                 |
+| `payload`         | `bytes` 앱이 인코딩한 byte를 준다 · `native` 값을 그대로 준다                                              |
+| `reply`           | `return` 응답이 요청의 결과다 · `send` 응답도 새 메시지다                                                  |
+| `systemOperation` | 규칙 응답과 주기 발행이 쓰는 작업                                                                          |
+| `source`          | 스트림의 입력으로 쓸 때만. `kind`는 `log`(다시 읽을 수 있음), `push`(한 번만 옴), `poll`(물어봄)           |
+| `peer`            | 가상 서버 설정에서 그 서버에 붙는 client 설정을 만든다                                                     |
 | 필드의 `type`     | `string` `text` `number` `boolean` `select` `secret`. `secret`은 OS 저장소로 암호화되고 실행 때만 전달된다 |
 
 ## 지켜야 할 것
