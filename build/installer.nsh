@@ -8,6 +8,13 @@
     ReadRegStr $R9 HKLM "${LANGUAGE_KEY}" "InstallerLanguage"
   ${EndIf}
   ${If} $R9 == ""
+    ; The language that was chosen for InFlow, the former name.
+    ReadRegStr $R9 HKCU "Software\InFlow" "InstallerLanguage"
+  ${EndIf}
+  ${If} $R9 == ""
+    ReadRegStr $R9 HKLM "Software\InFlow" "InstallerLanguage"
+  ${EndIf}
+  ${If} $R9 == ""
   ${AndIf} ${UAC_IsInnerInstance}
     ; Started again with more rights, after the question.
     ReadRegStr $R9 HKCU "${LANGUAGE_KEY}" "Asked"

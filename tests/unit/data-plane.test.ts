@@ -129,7 +129,7 @@ describe('data of version 1', () => {
       none: null,
       other: { port: 80 },
       own: { port: 48400, path: '/UA/Own' },
-      unset: { port: 48400, path: '/UA/FlowCraft' },
+      unset: { port: 48400, path: '/UA/Workbench' },
     });
     // The analysis of a run looks for its subject, whatever it was called then.
     const { run, snapshot } = await storage.run('r7');
