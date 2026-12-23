@@ -52,6 +52,7 @@ export const PluginFile = z.object({
         listens: z.boolean().default(false),
         connects: z.boolean().default(true),
         waits: z.boolean().default(true),
+        paces: z.boolean().optional(),
         addressKey: z.string().max(60).optional(),
         named: z.boolean().optional(),
       })
