@@ -238,7 +238,13 @@ describe('inloop', () => {
       w = await startControlPlane();
       const { scenarioIds } = await w.invoke('sample.install', null);
       expect(scenarioIds).toHaveLength(4);
+      // An ERP that takes its time, as on a slow PC, has nothing on its way either when it is cut off.
+      const erp = ((await w.invoke('entity.list', { kind: 'channels' })) as Channel[]).find(
+        (c) => c.id === 'smp-erp-api',
+      )!;
+      const slow = JSON.parse(JSON.stringify(erp).replaceAll(/"delayMs":\d+/g, '"delayMs":300')) as Channel;
       for (const id of ['smp-sc-flow', 'smp-sc-fault', 'smp-sc-factory']) {
+        if (id === 'smp-sc-factory') await w.save('channels', slow);
         const r = await w.execute(id, 'smp-env-sim');
         expect({ id, error: r.error, problems: await problems(r.runId) }).toEqual({ id, error: '', problems: [] });
       }

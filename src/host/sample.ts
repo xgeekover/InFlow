@@ -777,7 +777,8 @@ const scenarios = [
         start: ['start', '시작', 0, 0],
         stream: ['pipeline', '스트림 시작', 1, 0, { pipelineId: 'smp-pl-cell', action: 'start' }],
         line: ['line', '라인 가동', 2, 0, { lineId: 'smp-ln-door', action: 'start' }],
-        wait: ['delay', '제품이 나올 때까지', 3, 0, { ms: 5000 }],
+        // The first product is done after 4.9 s. Cut while its result is on its way, it would rightly arrive twice.
+        wait: ['delay', '첫 제품이 나오기 직전까지', 3, 0, { ms: 4000 }],
         cut: [
           'pipeline',
           'ERP 2초 단절',
