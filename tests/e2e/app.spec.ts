@@ -250,7 +250,7 @@ test('the window has no way out of the sandbox', async ({ dataDir }) => {
   });
   await page.waitForTimeout(300);
   expect(app.windows()).toHaveLength(1);
-  expect(page.url()).toMatch(/^app:\/\/inflow/);
+  expect(page.url()).toMatch(/^app:\/\/flowcraft/);
   await app.close();
 });
 
