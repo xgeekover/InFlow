@@ -109,7 +109,10 @@ describe('data of version 1', () => {
       `INSERT INTO runs (id, scenario_id, scenario_name, environment_id, environment_name, mode, status, started_at, snapshot)
        VALUES (?, 's', 'S', 'e', 'E', 'virtual', 'passed', ?, ?)`,
     );
+    // Together, because each on its own waits for the disk.
+    db.exec('BEGIN');
     for (let i = 0; i < 1500; i++) run.run(`r${i}`, i, JSON.stringify({ scenario: { id: 's' }, defs: {} }));
+    db.exec('COMMIT');
     db.close();
     return file;
   };
