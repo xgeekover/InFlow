@@ -5,6 +5,8 @@ on:
     branches: [main]
     # A tag like v2.2.1 also makes the release, from the packages that were checked in the same run.
     tags: ["v*"]
+  # "Run workflow" on main does the same for the version in package.json, and makes the tag as well.
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -92,7 +94,7 @@ jobs:
       - run: ditto -x -k files/*-mac-x64.zip app
       - run: node tools/self-check.mjs app/InLoop.app/Contents/MacOS/InLoop
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: [integration, package, intel-mac]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -100,11 +102,20 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
-      - run: test "$TAG" = "v$(node -p 'require("./package.json").version')"
+      - run: |
+          TAG="v$(node -p 'require("./package.json").version')"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$TAG" = "$GITHUB_REF_NAME"; fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v7
         with: { pattern: inloop-*, path: files, merge-multiple: true }
       - run: cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - run: gh release create "$TAG" files/* --verify-tag --title "InLoop ${TAG#v}" --notes-file "docs/releases/${TAG#v}.md"
+      - run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then set -- --verify-tag; else
+            # Makes the tag on the commit that was checked. Where there is one, it may be on another.
+            code=0; git ls-remote --exit-code origin "refs/tags/$TAG" || code=$?
+            test "$code" = 2
+            set -- --target "$GITHUB_SHA"
+          fi
+          gh release create "$TAG" files/* "$@" --title "InLoop ${TAG#v}" --notes-file "docs/releases/${TAG#v}.md"
