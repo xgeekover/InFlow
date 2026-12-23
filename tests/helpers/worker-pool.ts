@@ -65,6 +65,9 @@ export const request = (
   ...r,
 });
 export const within = (ms = 10_000) => AbortSignal.timeout(ms);
-/** Ports are taken from a range no other test uses, one per call. */
-let port = 20_000 + (process.pid % 20_000);
+/**
+ * One port per call, from a hundred that belong to this test process. All of them are below those
+ * that the system hands out by itself (from 32768 on Linux), which another connection may hold.
+ */
+let port = 10_000 + (process.pid % 220) * 100;
 export const freePort = () => ++port;
