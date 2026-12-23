@@ -4,6 +4,7 @@ import { attachCorrelation } from '../../core/correlation.ts';
 import { Histogram } from '../../core/histogram.ts';
 import { type Config, carriesHeaders, type Endpoint, type Inbound, type Operation } from '../../core/port.ts';
 import { renderPayload, renderRecord, renderText, renderValue, toText } from '../../core/template.ts';
+import { within } from '../../engine/abort.ts';
 import type { EndpointSpec } from '../../engine/endpoint-runtime.ts';
 import { FarEnd, type LoadCounters, Profile } from '../../load/generator.ts';
 import type { LoadTest } from '../../shared/model.ts';
@@ -115,11 +116,11 @@ function sender(part: Extract<LoadPart, { role: 'send' }>, port: Port) {
         const connection = connections[turn++ % connections.length];
         if (!connection) throw new Error('Not connected');
         const ops = seqs.map((s) => operation(s, due));
-        const wait = AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]);
-        const results =
+        const results = await within(abort.signal, 30_000, (limit) =>
           connection.executeBatch && ops.length > 1
-            ? await connection.executeBatch(ops, wait)
-            : await Promise.all(ops.map((op) => connection.execute(op, wait).catch((e: Error) => e)));
+            ? connection.executeBatch(ops, limit)
+            : Promise.all(ops.map((op) => connection.execute(op, limit).catch((e: Error) => e))),
+        );
         for (const r of results)
           if (r instanceof Error) failed(r, 1);
           else if (r.failed) failed(new Error(`Status ${r.status}`), 1);

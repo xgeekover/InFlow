@@ -10,6 +10,7 @@ import {
   type ProtocolAdapter,
 } from '../core/port.ts';
 import { renderPayload, renderRecord, renderText, renderValue, type Scope, toText } from '../core/template.ts';
+import { untilAborted, within } from '../engine/abort.ts';
 import type { EndpointSpec } from '../engine/endpoint-runtime.ts';
 import { maskHeaders } from '../engine/masking.ts';
 import type { FaultSpec, NodeOf, TraceMessage } from '../shared/model.ts';
@@ -336,9 +337,11 @@ export class Sink {
     }
   }
 
-  private async send(items: Item[]): Promise<(OperationResult | Error)[]> {
+  private send(items: Item[]): Promise<(OperationResult | Error)[]> {
+    return within(this.deps.signal, this.deps.node.data.timeoutMs, (limit) => this.sendWithin(items, limit));
+  }
+  private async sendWithin(items: Item[], limit: AbortSignal): Promise<(OperationResult | Error)[]> {
     const endpoint = this.endpoint!;
-    const limit = AbortSignal.any([this.deps.signal, AbortSignal.timeout(this.deps.node.data.timeoutMs)]);
     const disturbed = this.faults.active > 0 ? await this.disturb(items) : null;
     const ops = disturbed ? disturbed.ops : items.map((i) => i.op);
     const run = async (): Promise<(OperationResult | Error)[]> => {
@@ -352,7 +355,7 @@ export class Sink {
       }
       return Promise.all(ops.map((op) => endpoint.execute(op, limit).catch((e: Error) => e)));
     };
-    const results = await raceAbort(run(), limit);
+    const results = await untilAborted(run(), limit);
     return disturbed ? disturbed.spread(results) : results;
   }
 
@@ -421,11 +424,3 @@ export function hash(text: string, seed = 0): number {
   return h >>> 0;
 }
 /** A driver that ignores the signal must not hold up the lane for ever. */
-function raceAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const aborted = () => reject(signal.reason);
-    if (signal.aborted) return aborted();
-    signal.addEventListener('abort', aborted, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', aborted));
-  });
-}

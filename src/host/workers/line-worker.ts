@@ -29,14 +29,19 @@ const TICK_MS = 5;
 const REPORT_MS = 1000;
 /** Messages that wait for one channel. When it is full the line stands still instead of losing any. */
 const QUEUE = 500;
+/** Shorter than what the engine waits for the end of this Worker. */
+const STOP_MS = 4000;
 
 serveJob<LineJob>(({ line, env }, port) => {
   const queues = new Map<string, BoundedQueue<LineSend>>();
   let full: Promise<void>[] = [];
   const figures = { sent: 0, failed: 0, late: 0, lastError: '' };
   const started = new Date();
+  /** Messages that are not finished: those in a queue and the one of each queue that is on its way. */
+  let open = 0;
 
   const send = (m: LineSend) => {
+    open++;
     const key = `${m.channelId}|${m.actor}`;
     let queue = queues.get(key);
     if (!queue) {
@@ -59,6 +64,7 @@ serveJob<LineJob>(({ line, env }, port) => {
         figures.failed++;
         figures.lastError = (e as Error).message;
       }
+      open--;
     }
   };
 
@@ -119,10 +125,9 @@ serveJob<LineJob>(({ line, env }, port) => {
   let reporting: NodeJS.Timeout | null = null;
   let origin = 0;
   let stopped = false;
-  const report = () => port.report('stats', { ...core.snapshot(), ...figures, waiting: size() });
-  const size = () => [...queues.values()].reduce((n, q) => n + q.size, 0);
-  const settle = async () => {
-    for (let i = 0; i < 200 && size() > 0; i++) await new Promise((r) => setTimeout(r, 25));
+  const report = () => port.report('stats', { ...core.snapshot(), ...figures, waiting: open });
+  const settle = async (ms: number) => {
+    for (const end = Date.now() + ms; open > 0 && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10));
   };
 
   const tick = async () => {
@@ -139,7 +144,8 @@ serveJob<LineJob>(({ line, env }, port) => {
     core.advance((performance.now() - origin) * line.speed);
     if (core.over) {
       stopped = true;
-      await settle();
+      // However slow the other side is: each message ends by itself, at the latest with its time limit.
+      await settle(Number.POSITIVE_INFINITY);
       report();
       port.report('finished', null);
       return;
@@ -159,12 +165,16 @@ serveJob<LineJob>(({ line, env }, port) => {
       stopped = true;
       if (timer) clearTimeout(timer);
       if (reporting) clearInterval(reporting);
-      await settle();
+      await settle(STOP_MS);
+      if (open > 0) {
+        figures.failed += open;
+        figures.lastError = 'The line was stopped before it was sent';
+      }
       for (const q of queues.values()) q.close();
       report();
       return { complete: true };
     },
-    stats: () => ({ ...core.snapshot(), ...figures, waiting: size() }),
+    stats: () => ({ ...core.snapshot(), ...figures, waiting: open }),
     /** A message that arrived for one of the channels on which stations wait for a permit. */
     message: (m: LineMessage) => {
       for (const s of line.stations) {

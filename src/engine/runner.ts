@@ -27,6 +27,7 @@ import type {
   StepResult,
   TraceMessage,
 } from '../shared/model.ts';
+import { within } from './abort.ts';
 import { type ChannelPort, RealSystemActs } from './channel-port.ts';
 import type { Journal, JournalEntry } from './journal.ts';
 import { maskHeaders } from './masking.ts';
@@ -479,22 +480,27 @@ export class ScenarioRunner {
   private async workflow(node: NodeOf<'workflow'>, branch: Branch): Promise<Outcome> {
     const { data } = node;
     const view = this.view(branch);
-    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(data.timeoutMs)]);
+    let late = false;
     let result: Awaited<ReturnType<Services['workflow']>>;
     try {
-      result = await this.deps.services.workflow(
-        {
-          workflowId: data.workflowId,
-          input: Object.fromEntries(Object.entries(data.input).map(([k, v]) => [k, renderValue(v, view)])),
-          wait: data.wait,
-          correlationId: branch.correlationId,
-          requestKey: `${this.deps.runId}/${node.id}/${branch.iteration}`,
-        },
-        signal,
-      );
+      result = await within(this.signal, data.timeoutMs, (signal) => {
+        signal.addEventListener('abort', () => {
+          late = true;
+        });
+        return this.deps.services.workflow(
+          {
+            workflowId: data.workflowId,
+            input: Object.fromEntries(Object.entries(data.input).map(([k, v]) => [k, renderValue(v, view)])),
+            wait: data.wait,
+            correlationId: branch.correlationId,
+            requestKey: `${this.deps.runId}/${node.id}/${branch.iteration}`,
+          },
+          signal,
+        );
+      });
     } catch (e) {
       this.signal.throwIfAborted();
-      if (signal.aborted) return { error: `The workflow did not finish within ${data.timeoutMs} ms` };
+      if (late) return { error: `The workflow did not finish within ${data.timeoutMs} ms` };
       throw e;
     }
     const last = { payload: result.output, status: result.status, runId: result.runId, error: result.error };
@@ -578,11 +584,7 @@ export class ScenarioRunner {
       let error: string | undefined;
       let assertions: AssertionResult[] = [];
       try {
-        result = await port.execute(
-          data.actor,
-          request,
-          AbortSignal.any([this.signal, AbortSignal.timeout(data.timeoutMs)]),
-        );
+        result = await within(this.signal, data.timeoutMs, (signal) => port.execute(data.actor, request, signal));
         saved = { ...result, request: { address: request.address, payload: request.payload } };
         branch.last = saved;
         if (data.saveAs) branch.scope[data.saveAs] = saved;

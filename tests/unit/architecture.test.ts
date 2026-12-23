@@ -45,6 +45,14 @@ describe('dependency direction', () => {
       expect(bad).toEqual([]);
     });
   }
+  it('nothing that is done for every message uses AbortSignal.any, which leaves a trace at the longer signal', () => {
+    // Once per run or per question to the AI is fine.
+    const once = ['engine/graph-job.ts', 'host/run-session.ts', 'host/ai/provider.ts'];
+    const code = (text: string) => text.replaceAll(/^\s*(\*|\/\/|\/\*).*$/gm, '');
+    expect(
+      all.filter((f) => code(f.text).includes('AbortSignal.any') && !once.includes(f.name)).map((f) => f.name),
+    ).toEqual([]);
+  });
   it('core and engine use no driver and no Electron', () => {
     const bad = all
       .filter((f) => /^(core|engine)\//.test(f.name))

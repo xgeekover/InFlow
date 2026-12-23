@@ -1,3 +1,4 @@
+import { within } from '../engine/abort.ts';
 import type { LineRequest } from '../engine/services.ts';
 import type { ExecuteRequest } from '../engine/types.ts';
 import type { LineStatus } from '../shared/ipc.ts';
@@ -201,7 +202,7 @@ export class Lines {
       timeoutMs: 10_000,
       runId: active.run.runId,
     };
-    const result = await lease.handle.execute(request, AbortSignal.any([signal, AbortSignal.timeout(10_000)]));
+    const result = await within(signal, 10_000, (limit) => lease.handle.execute(request, limit));
     if (result.failed) throw new Error(`${m.operation || request.operation} ${m.address}: status ${result.status}`);
     return null;
   }
