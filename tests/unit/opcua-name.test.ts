@@ -16,7 +16,7 @@ it('OPC UA works where the network never says the full name of this PC, as on a 
   const port = freePort();
   const system = opcuaAdapter.createSimulator!({ host: '127.0.0.1', port, nodes: 'ns=1;s=Line.Speed|Double|1.5' }, ctx);
   await system.open();
-  const client = opcuaAdapter.createClient({ url: `opc.tcp://127.0.0.1:${port}/UA/InFlow` }, ctx);
+  const client = opcuaAdapter.createClient({ url: `opc.tcp://127.0.0.1:${port}/UA/InLoop` }, ctx);
   await client.open();
   const read = await client.execute(
     { operation: 'read', address: 'ns=1;s=Line.Speed', params: {}, headers: {}, payload: null },

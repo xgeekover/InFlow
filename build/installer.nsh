@@ -1,6 +1,6 @@
-!define LANGUAGE_KEY "Software\InFlow"
+!define LANGUAGE_KEY "Software\InLoop"
 
-; Setup asks for its language, and with it for the first language of the app, only where InFlow is
+; Setup asks for its language, and with it for the first language of the app, only where InLoop is
 ; new. An update speaks the language of the last time, and existing data keeps the language it has.
 !macro customInit
   ReadRegStr $R9 HKCU "${LANGUAGE_KEY}" "InstallerLanguage"
@@ -17,10 +17,11 @@
   ${ElseIfNot} ${Silent}
   ${AndIf} $hasPerUserInstallation == "0"
   ${AndIf} $hasPerMachineInstallation == "0"
+  ${AndIfNot} ${FileExists} "$APPDATA\InLoop\*.db"
   ${AndIfNot} ${FileExists} "$APPDATA\InFlow\*.db"
   ${AndIfNot} ${FileExists} "$APPDATA\FlowCraft\*.db"
   ${AndIfNot} ${FileExists} "$APPDATA\MES Integration Workbench\*.db"
-    LangDLL::LangDialog "InFlow" "설치와 InFlow의 언어를 고르세요.$\r$\nChoose the language for setup and InFlow." A "한국어" 1042 "English" 1033 ""
+    LangDLL::LangDialog "InLoop" "설치와 InLoop의 언어를 고르세요.$\r$\nChoose the language for setup and InLoop." A "한국어" 1042 "English" 1033 ""
     Pop $R9
     ${If} $R9 == "cancel"
       Abort

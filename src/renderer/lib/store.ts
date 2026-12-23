@@ -158,20 +158,20 @@ export function listenToHost(onChanged: (what: 'run' | 'endpoint') => void) {
       onChanged('run');
     }, 500);
   };
-  window.inflow.on('run.progress', (e) =>
+  window.inloop.on('run.progress', (e) =>
     update(e.runId, (run) => ({
       messages: e.messages,
       elapsedMs: e.elapsedMs,
       nodes: { ...run.nodes, ...e.nodes },
     })),
   );
-  window.inflow.on('run.finished', (e) => {
+  window.inloop.on('run.finished', (e) => {
     if (e.kind === 'scenario' || useStore.getState().runs[e.runId])
       update(e.runId, () => ({ status: e.status, error: e.error }));
     if (e.kind === 'workflow' && useStore.getState().runs[e.runId]) void fillSteps(e.runId).catch(() => {});
     runsChanged();
   });
-  window.inflow.on('monitor', (monitor) =>
+  window.inloop.on('monitor', (monitor) =>
     useStore.setState((s) => {
       const up = monitor.streams.filter((x) => s.problems[x.pipelineId] !== undefined);
       if (up.length === 0) return { monitor };
@@ -180,11 +180,11 @@ export function listenToHost(onChanged: (what: 'run' | 'endpoint') => void) {
       return { monitor, problems };
     }),
   );
-  window.inflow.on('pipeline.problem', (e) =>
+  window.inloop.on('pipeline.problem', (e) =>
     useStore.setState((s) => ({ problems: { ...s.problems, [e.pipelineId]: e.error } })),
   );
-  window.inflow.on('endpoint.status', () => onChanged('endpoint'));
-  window.inflow.on('host.status', (e) => {
+  window.inloop.on('endpoint.status', () => onChanged('endpoint'));
+  window.inloop.on('host.status', (e) => {
     useStore.setState((s) => ({
       host: e,
       monitor: e.state === 'ready' ? s.monitor : null,

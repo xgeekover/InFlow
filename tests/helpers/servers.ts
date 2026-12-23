@@ -56,7 +56,7 @@ export async function consume(topicName: string, atLeast: number, timeoutMs = 20
 }
 
 export async function postgres() {
-  const client = new pg.Client({ host: HOST, user: 'postgres', password: PW, database: 'inflow' });
+  const client = new pg.Client({ host: HOST, user: 'postgres', password: PW, database: 'inloop' });
   await client.connect();
   return client;
 }

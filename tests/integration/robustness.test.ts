@@ -111,7 +111,7 @@ describe('connections', () => {
   it('does not run a statement whose time was over before a connection was free', async () => {
     p = workerPool();
     const table = `wb_late_${Date.now().toString(36)}`;
-    const config = { host: HOST, database: 'inflow', user: 'postgres', password: { $secret: 'pw' }, poolSize: 1 };
+    const config = { host: HOST, database: 'inloop', user: 'postgres', password: { $secret: 'pw' }, poolSize: 1 };
     const e = await p.open({ protocol: 'postgresql', realConfig: config });
     const sql = (operation: string, address: string, ms = 10_000) =>
       e.execute(request(operation, { address }), within(ms));
@@ -169,7 +169,7 @@ describe('MariaDB', () => {
       realConfig: {
         host: '127.0.0.1',
         port: (relay.address() as AddressInfo).port,
-        database: 'inflow',
+        database: 'inloop',
         user: 'root',
         password: { $secret: 'pw' },
       },
@@ -186,7 +186,7 @@ describe('MariaDB', () => {
   });
 });
 
-describe('inflow', () => {
+describe('inloop', () => {
   it('stops a run that is still connecting', async () => {
     // Accepts the connection and never says a word.
     const silent = net.createServer(() => {});

@@ -63,6 +63,26 @@ describe('data plane', () => {
   });
 });
 
+describe('data from when the app was called InFlow', () => {
+  it('keeps the address of a virtual OPC UA server that never had a path of its own', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'inflow-')), 'inflow.db');
+    new Storage(file).close();
+    const db = new DatabaseSync(file);
+    // Version 2.2.1 had the first three migrations. The fourth changes no table.
+    db.exec(`PRAGMA user_version = 3;
+      INSERT INTO systems (id, name, role, description) VALUES ('plc', 'PLC', 'PLC', '');
+      INSERT INTO channels (id, system_id, name, protocol, virtual_config, codec, correlation, behavior)
+      VALUES ('unset', 'plc', 'c', 'opcua', '{"port":48400}', '{}', '{}', '{}'),
+             ('own', 'plc', 'c', 'opcua', '{"port":48400,"path":"/UA/Own"}', '{}', '{}', '{}')`);
+    db.close();
+    new Storage(file).close();
+    const after = new DatabaseSync(file, { readOnly: true });
+    const configs = after.prepare('SELECT virtual_config AS c FROM channels ORDER BY id').all();
+    after.close();
+    expect(configs.map((r) => JSON.parse(String(r.c)).path)).toEqual(['/UA/Own', '/UA/InFlow']);
+  });
+});
+
 describe('data of version 1', () => {
   /** The first migrations are what version 1 had. */
   const old = () => {
@@ -95,7 +115,7 @@ describe('data of version 1', () => {
   };
   it('comes along with the first start, and only then', async () => {
     const from = old();
-    const to = join(mkdtempSync(join(tmpdir(), 'new-')), 'inflow.db');
+    const to = join(mkdtempSync(join(tmpdir(), 'new-')), 'inloop.db');
     expect(adoptOldDatabase(to, from)).toBe(true);
     expect(adoptOldDatabase(to, from)).toBe(false);
     expect(adoptOldDatabase(join(to, '..', 'other.db'), `${from}.missing`)).toBe(false);

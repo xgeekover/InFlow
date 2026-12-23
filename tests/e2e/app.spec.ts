@@ -19,7 +19,7 @@ test('the sample factory runs from first start to trace and reports', async ({ d
   await expect(page.getByTestId('steps')).toContainText('orderNo');
   await page.getByRole('tab', { name: '흐름 추적' }).click();
   const sequence = page.getByTestId('sequence');
-  for (const lane of ['InFlow', 'MES', 'Robot Cell', 'Line PLC', 'ERP'])
+  for (const lane of ['InLoop', 'MES', 'Robot Cell', 'Line PLC', 'ERP'])
     await expect(sequence.getByText(lane, { exact: true })).toBeVisible();
   await sequence.getByRole('button', { name: /work-orders/ }).click();
   await expect(page.getByTestId('message-detail')).toContainText('DOOR-FR');
@@ -217,14 +217,14 @@ test('the window has no way out of the sandbox', async ({ dataDir }) => {
   const seen = await page.evaluate(async () => {
     const tries = {
       node: typeof (globalThis as { require?: unknown }).require + typeof (globalThis as { process?: unknown }).process,
-      api: Object.keys(window.inflow).sort().join(),
+      api: Object.keys(window.inloop).sort().join(),
       network: await fetch('http://127.0.0.1:1').then(
         () => 'open',
         () => 'blocked',
       ),
       evaluated: '',
-      unknown: await window.inflow.invoke('exportReport' as never, null as never),
-      bad: await window.inflow.invoke('run.start', { scenarioId: 1 } as never),
+      unknown: await window.inloop.invoke('exportReport' as never, null as never),
+      bad: await window.inloop.invoke('run.start', { scenarioId: 1 } as never),
     };
     try {
       tries.evaluated = String(new Function('return 1')());
@@ -280,24 +280,28 @@ test('dark is the first theme, and light, dark or the system can be chosen for g
   await app.close();
 });
 
-test('the data from when the app was called FlowCraft stays in use', async ({ dataDir }) => {
-  test.skip(process.platform !== 'linux', 'Only there can a test choose where the folders of apps are');
-  const former = join(dataDir, 'FlowCraft');
-  const first = await launch(former);
-  await installSample(first.page);
-  await first.app.close();
-  for (const end of ['', '-wal', '-shm'])
-    if (existsSync(join(former, `inflow.db${end}`)))
-      renameSync(join(former, `inflow.db${end}`), join(former, `flowcraft.db${end}`));
+for (const [name, database] of [
+  ['InFlow', 'inflow.db'],
+  ['FlowCraft', 'flowcraft.db'],
+] as const)
+  test(`the data from when the app was called ${name} stays in use`, async ({ dataDir }) => {
+    test.skip(process.platform !== 'linux', 'Only there can a test choose where the folders of apps are');
+    const former = join(dataDir, name);
+    const first = await launch(former);
+    await installSample(first.page);
+    await first.app.close();
+    for (const end of ['', '-wal', '-shm'])
+      if (existsSync(join(former, `inloop.db${end}`)))
+        renameSync(join(former, `inloop.db${end}`), join(former, `${database}${end}`));
 
-  const { app, page } = await launch(null, { XDG_CONFIG_HOME: dataDir });
-  await page.getByTestId('nav-designer').click();
-  await expect(page.getByTestId('node-start')).toBeVisible();
-  expect(await app.evaluate(({ app: electron }) => electron.getPath('userData'))).toBe(former);
-  await app.close();
-  expect(existsSync(join(former, 'inflow.db'))).toBe(false);
-  expect(existsSync(join(dataDir, 'InFlow', 'inflow.db'))).toBe(false);
-});
+    const { app, page } = await launch(null, { XDG_CONFIG_HOME: dataDir });
+    await page.getByTestId('nav-designer').click();
+    await expect(page.getByTestId('node-start')).toBeVisible();
+    expect(await app.evaluate(({ app: electron }) => electron.getPath('userData'))).toBe(former);
+    await app.close();
+    expect(existsSync(join(former, 'inloop.db'))).toBe(false);
+    expect(existsSync(join(dataDir, 'InLoop', 'inloop.db'))).toBe(false);
+  });
 
 test('the first language is that of the PC, and a later start never changes it', async ({ dataDir }) => {
   const title = (page: Page) => page.getByRole('button', { name: /^(샘플 공장 불러오기|Load the sample factory)$/ });
@@ -308,7 +312,7 @@ test('the first language is that of the PC, and a later start never changes it',
   await expect(title(second.page)).toHaveText('Load the sample factory');
   await second.app.close();
   // Data of an earlier version, where nobody had touched the settings: that app was in Korean.
-  const db = new DatabaseSync(join(dataDir, 'inflow.db'));
+  const db = new DatabaseSync(join(dataDir, 'inloop.db'));
   db.exec('DELETE FROM settings');
   db.close();
   const third = await launch(dataDir, {}, 'en-US');

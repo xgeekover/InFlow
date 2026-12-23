@@ -28,7 +28,7 @@ export class Background {
         // Some Linux desktops have no such place. The app then ends with its window.
         return;
       }
-      this.tray.setToolTip('InFlow');
+      this.tray.setToolTip('InLoop');
       this.tray.on('click', this.open);
     }
     const ko = language === 'ko';

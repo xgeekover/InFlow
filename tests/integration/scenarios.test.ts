@@ -54,7 +54,7 @@ const loopOf = (count: number, concurrency: number, body: Record<string, unknown
     ['s>l', 'l:body>a', 'a>l', 'l:done>v', 'v>e'],
   );
 
-describe('inflow', () => {
+describe('inloop', () => {
   it('runs, stores and explains a scenario', async () => {
     const { call } = await setup();
     await w.save('scenarios', { id: 'sc', name: 'Orders', graph: loopOf(20, 4, call) });
@@ -166,7 +166,7 @@ describe('inflow', () => {
       systemId: 'db',
       name: 'PG',
       protocol: 'postgresql',
-      realConfig: { host: HOST, database: 'inflow', user: 'postgres', password: { $secret: 'pw' } },
+      realConfig: { host: HOST, database: 'inloop', user: 'postgres', password: { $secret: 'pw' } },
     });
     await w.save('environments', {
       id: 'hy',

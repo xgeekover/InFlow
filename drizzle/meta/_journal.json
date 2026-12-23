@@ -22,6 +22,13 @@
       "when": 1797992825497,
       "tag": "0002_keep_opcua_path",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798017289466,
+      "tag": "0003_keep_opcua_path_again",
+      "breakpoints": true
     }
   ]
 }

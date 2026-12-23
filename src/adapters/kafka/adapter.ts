@@ -33,7 +33,7 @@ function reasonOf(e: unknown): Error {
 
 function clientOptions(config: Config): BaseOptions {
   return {
-    clientId: `inflow-${randomUUID().slice(0, 8)}`,
+    clientId: `inloop-${randomUUID().slice(0, 8)}`,
     bootstrapBrokers: listOf(config.brokers),
     connectTimeout: Number(config.connectTimeoutMs ?? 5000),
     retries: 2,
@@ -104,7 +104,7 @@ class KafkaEndpoint implements Endpoint {
   private async subscribe(options: BaseOptions, topics: string[]) {
     const consumer = new Consumer({
       ...options,
-      groupId: this.config.groupId ? String(this.config.groupId) : `inflow-${randomUUID()}`,
+      groupId: this.config.groupId ? String(this.config.groupId) : `inloop-${randomUUID()}`,
     });
     this.consumer = consumer;
     const stream = await consumer.consume({ topics, mode: 'latest', autocommit: true, maxWaitTime: 100, minBytes: 1 });
@@ -267,7 +267,7 @@ class KafkaLog implements LogSource {
   /** Moves the group back. Works only while nobody reads with it. */
   private async rewind(options: BaseOptions, sinceTs: number) {
     const { topics, groupId } = this.options;
-    const consumer = new Consumer({ ...options, groupId: `inflow-${randomUUID()}` });
+    const consumer = new Consumer({ ...options, groupId: `inloop-${randomUUID()}` });
     const admin = new Admin(options);
     try {
       const [ends, wanted] = await Promise.all([

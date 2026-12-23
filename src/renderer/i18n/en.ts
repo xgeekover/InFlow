@@ -1,7 +1,7 @@
 import type { Locale } from './ko.ts';
 
 const en: Locale = {
-  app: { name: 'InFlow' },
+  app: { name: 'InLoop' },
   nav: {
     monitor: 'Overview',
     workflow: 'Workflows',
@@ -58,7 +58,7 @@ const en: Locale = {
     simulation: 'Simulation',
     hybrid: 'Hybrid',
     realHelp: 'Connects to the real ERP, MES and PLC.',
-    simulationHelp: 'InFlow plays every system.',
+    simulationHelp: 'InLoop plays every system.',
     hybridHelp: 'Choose real or simulated for each system.',
     useReal: 'Real',
     useVirtual: 'Simulated',
@@ -597,7 +597,7 @@ const en: Locale = {
     offset: 'Elapsed',
     p95: 'p95 latency',
     avg: 'Average',
-    app: 'InFlow',
+    app: 'InLoop',
     figures: 'Figures',
     startedBy: 'Started by',
     byUser: 'By hand',

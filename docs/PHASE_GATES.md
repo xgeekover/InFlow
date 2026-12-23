@@ -2,6 +2,10 @@
 
 각 Phase는 요구사항 → 설계 → 구현 → 시험 → 정리 → Gate 순서로 진행한다. 실패하면 원인 분석 → 수정 → 재검증을 반복한다. 공통 Gate는 `typecheck`, `lint`, `test`, `build` 통과다. 증거는 [VERIFICATION](VERIFICATION.md)과 [PERFORMANCE](PERFORMANCE.md)에 있다.
 
+## InLoop 2.3.0
+
+이름을 InLoop로 바꾸고, macOS에서 처음 OPC UA에 연결할 때 오래 걸리던 것을 고쳤다. Gate는 공통 Gate, 통합·화면 시험 전체, InFlow와 FlowCraft 자료 이어 쓰기, GitHub Actions의 Windows·macOS·Linux 패키지 자체 점검이다. 결과는 [VERIFICATION](VERIFICATION.md)에 있다.
+
 ## InFlow 2.2.1
 
 고른 로고(합류)를 앱 아이콘, 작업 표시줄 아이콘, 메뉴, 시작 화면, 설치 파일에 넣었다. 원본 그림은 `build/brand`에 있다. Gate는 공통 Gate, 통합·화면 시험 전체, 패키지마다 들어간 아이콘 확인, Linux 패키지 자체 점검이다. 결과는 [VERIFICATION](VERIFICATION.md)에 있다.
@@ -14,7 +18,7 @@
 
 이름을 InFlow로 바꾸고 다크를 기본 테마로 했다. Gate는 공통 Gate, 통합·화면 시험 전체, FlowCraft 2.0.0 자료 이어 쓰기, Linux 패키지 자체 점검이다. 결과는 [VERIFICATION](VERIFICATION.md)에 있다.
 
-## FlowCraft 2.0.0 (InFlow의 전 이름)
+## FlowCraft 2.0.0
 
 | Phase | 내용                      | 완료 Gate                                                                                                            | 결과                                    |
 | ----- | ------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |

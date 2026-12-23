@@ -2,7 +2,7 @@
 
 ## 1. 목적과 범위
 
-InFlow는 업무 자동화(Workflow), 실시간 이벤트 처리(Event Stream), 산업 시스템 통합 테스트(E2E)를 한 PC에서 하는 Desktop 앱이다. 생산라인을 만들기 전에 가상 라인을 돌려 업무 시나리오를 확인하고, 준비된 시스템부터 하나씩 실제로 바꿔 끼운다.
+InLoop는 업무 자동화(Workflow), 실시간 이벤트 처리(Event Stream), 산업 시스템 통합 테스트(E2E)를 한 PC에서 하는 Desktop 앱이다. 생산라인을 만들기 전에 가상 라인을 돌려 업무 시나리오를 확인하고, 준비된 시스템부터 하나씩 실제로 바꿔 끼운다.
 
 범위 밖: Kafka Broker 자체 구현, 클라우드 동기화, 사용자 계정, 협업 기능.
 
@@ -52,7 +52,7 @@ InFlow는 업무 자동화(Workflow), 실시간 이벤트 처리(Event Stream), 
 
 ## 5. 해석과 가정
 
-- **기존 FlowCraft 코드는 없었다.** 접근할 수 있는 GitHub repo, 이전 대화, 파일 어디에도 없어서 MES Integration Workbench 1.0.0 위에 확장하고 이름을 바꿔 InFlow 2.0.0으로 만들었다.
+- **기존 FlowCraft 코드는 없었다.** 접근할 수 있는 GitHub repo, 이전 대화, 파일 어디에도 없어서 MES Integration Workbench 1.0.0 위에 확장하고 이름을 바꿔 2.0.0으로 만들었다.
 - "Rust를 쓰지 않는다"는 프로젝트 코드와 배포물에 Rust를 두지 않는다는 뜻으로 해석했다. Vite·Tailwind CSS·Biome 같은 개발 도구의 내부 구현은 해당하지 않는다.
 - 이벤트 전달은 **at-least-once**다. 장애 직후에는 같은 이벤트가 다시 나갈 수 있다. 중복이 문제가 되는 곳은 중복 제거 노드나 DB의 고유 키를 쓴다. 외부 시스템까지 묶는 exactly-once는 상대 시스템의 transaction 지원이 필요해서 범위에 넣지 않았다.
 - "다중 프로세스 부하"는 부하 생성 Worker 여러 개와 동시 연결 여러 개로 해석했다.

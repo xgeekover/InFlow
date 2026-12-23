@@ -118,8 +118,8 @@ export const SAMPLE_EN: Record<string, string> = {
   '버린 이벤트 없음': 'No dropped events',
   '완성품과 ERP 실적 비교': 'Compare with the ERP',
   '4. 실제 Kafka·DB와 가상 시스템': '4. Real Kafka and DB, simulated systems',
-  '실제 Kafka와 PostgreSQL에 연결하고 ERP·MES·Robot은 InFlow가 대신합니다. 로컬 서버 실행과 실적 DB 비밀번호 입력이 필요합니다.':
-    'Uses a real Kafka and PostgreSQL while InFlow stands in for ERP, MES and robot. Needs the local servers and the password of the result database.',
+  '실제 Kafka와 PostgreSQL에 연결하고 ERP·MES·Robot은 InLoop가 대신합니다. 로컬 서버 실행과 실적 DB 비밀번호 입력이 필요합니다.':
+    'Uses a real Kafka and PostgreSQL while InLoop stands in for ERP, MES and robot. Needs the local servers and the password of the result database.',
   '표 준비': 'Prepare the table',
   'ERP가 작업지시 발행': 'ERP sends an order',
   'MES 수신': 'MES receives',

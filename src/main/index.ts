@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, Menu, nativeTheme, net, protocol, screen, session } from 'electron';
-import { databaseFile } from '../shared/data-files.ts';
+import { databaseFile, FORMER_NAMES } from '../shared/data-files.ts';
 import { Background } from './background.ts';
 import { EngineProcess } from './engine-process.ts';
 import { followSettings } from './follow-settings.ts';
@@ -12,7 +12,7 @@ import { SecretVault } from './secret-vault.ts';
 import { runSelfCheck } from './self-check.ts';
 
 const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
-// Nobody sees this. It keeps the former name, because what the UI remembers belongs to its origin.
+// Nobody sees this. It keeps the first name, because what the UI remembers belongs to its origin.
 const ORIGIN = 'app://flowcraft';
 const RENDERER = join(import.meta.dirname, '../renderer');
 
@@ -38,14 +38,17 @@ app.commandLine.appendSwitch('disable-background-networking');
 
 const selfCheck = process.argv.find((a) => a.startsWith('--self-check='))?.slice('--self-check='.length);
 const dataArg = process.argv.find((a) => a.startsWith('--data-dir='))?.slice('--data-dir='.length);
-// Version 2.0.0 was called FlowCraft. Its folder stays in use where there is one.
+// Where the app was in use under a former name, that folder stays in use.
 const NAME = app.getName();
-const former = join(app.getPath('appData'), 'FlowCraft');
 if (dataArg) app.setPath('userData', dataArg);
-else if (existsSync(join(former, 'flowcraft.db')) && !existsSync(join(app.getPath('userData'), 'inflow.db'))) {
-  app.setPath('userData', former);
-  // macOS and GNOME look up the key for the passwords by this name, and do so before `ready`.
-  app.setName('FlowCraft');
+else if (!existsSync(join(app.getPath('userData'), 'inloop.db'))) {
+  const folder = (name: string) => join(app.getPath('appData'), name);
+  const former = FORMER_NAMES.find((n) => existsSync(join(folder(n.folder), n.database)));
+  if (former) {
+    app.setPath('userData', folder(former.folder));
+    // macOS and GNOME look up the key for the passwords by this name, and do so before `ready`.
+    app.setName(former.folder);
+  }
 }
 
 // Two windows on one database would start two engines that fight over the same ports.
@@ -124,7 +127,7 @@ function tellOldDataLeft(old: string, reason: string) {
       : 'The data of the previous version could not be taken over.',
     detail: ko
       ? `새 자료로 시작합니다. 이전 파일은 그대로 있습니다.\n${old}\n\n원인: ${reason}\n\n다시 시도하려면 앱을 끝내고 다음 파일을 다른 곳으로 옮긴 뒤 다시 시작하세요.\n${mine}`
-      : `InFlow starts with new data. The old file is unchanged.\n${old}\n\nReason: ${reason}\n\nTo try again, quit, move this file elsewhere and start again.\n${mine}`,
+      : `InLoop starts with new data. The old file is unchanged.\n${old}\n\nReason: ${reason}\n\nTo try again, quit, move this file elsewhere and start again.\n${mine}`,
   });
 }
 
@@ -171,7 +174,7 @@ function createWindow() {
     minWidth: 800,
     minHeight: 560,
     show: false,
-    title: 'InFlow',
+    title: 'InLoop',
     // Windows and macOS take it from the app itself.
     ...(process.platform === 'linux' && { icon: join(import.meta.dirname, '../../build/icon.png') }),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#101617' : '#f4f8f8',

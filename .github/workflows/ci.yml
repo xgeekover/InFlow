@@ -66,17 +66,17 @@ jobs:
         run: |
           # Without a certificate macOS takes the two builds for different apps, and would ask a
           # person whether this one may read the key that the other has made.
-          security delete-generic-password -s 'InFlow Safe Storage'
-          node tools/self-check.mjs dist/mac/InFlow.app/Contents/MacOS/InFlow
+          security delete-generic-password -s 'InLoop Safe Storage'
+          node tools/self-check.mjs dist/mac/InLoop.app/Contents/MacOS/InLoop
       # Without a window setup takes the language of Windows and passes it on to the app.
       - if: matrix.target == 'win'
         shell: pwsh
         run: |
-          Start-Process -Wait (Get-Item dist/*-setup-x64.exe) -ArgumentList '/S', "/D=$env:RUNNER_TEMP\InFlow"
-          if ((Get-Content "$env:RUNNER_TEMP\InFlow\resources\first-language") -ne 'en') { exit 1 }
+          Start-Process -Wait (Get-Item dist/*-setup-x64.exe) -ArgumentList '/S', "/D=$env:RUNNER_TEMP\InLoop"
+          if ((Get-Content "$env:RUNNER_TEMP\InLoop\resources\first-language") -ne 'en') { exit 1 }
       - uses: actions/upload-artifact@v7
         with:
-          name: inflow-${{ matrix.target }}
+          name: inloop-${{ matrix.target }}
           path: |
             dist/*.exe
             dist/*.dmg
@@ -98,6 +98,6 @@ jobs:
       - uses: actions/checkout@v7
       - run: test "$TAG" = "v$(node -p 'require("./package.json").version')"
       - uses: actions/download-artifact@v7
-        with: { pattern: inflow-*, path: files, merge-multiple: true }
+        with: { pattern: inloop-*, path: files, merge-multiple: true }
       - run: cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - run: gh release create "$TAG" files/* --verify-tag --title "InFlow ${TAG#v}" --notes-file "docs/releases/${TAG#v}.md"
+      - run: gh release create "$TAG" files/* --verify-tag --title "InLoop ${TAG#v}" --notes-file "docs/releases/${TAG#v}.md"
