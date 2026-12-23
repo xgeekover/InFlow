@@ -11,7 +11,8 @@ import { SecretVault } from './secret-vault.ts';
 import { runSelfCheck } from './self-check.ts';
 
 const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
-const ORIGIN = 'app://inflow';
+// Nobody sees this. It keeps the former name, because what the UI remembers belongs to its origin.
+const ORIGIN = 'app://flowcraft';
 const RENDERER = join(import.meta.dirname, '../renderer');
 
 // Nothing on disk is reachable except the UI's own files, and nothing on the network at all.
@@ -36,12 +37,15 @@ app.commandLine.appendSwitch('disable-background-networking');
 
 const selfCheck = process.argv.find((a) => a.startsWith('--self-check='))?.slice('--self-check='.length);
 const dataArg = process.argv.find((a) => a.startsWith('--data-dir='))?.slice('--data-dir='.length);
-// Version 2.0.0 was called FlowCraft. Its folder stays in use, because the key that the OS gives us
-// for the passwords and the places of the streams belong to it.
-const FORMER = join(app.getPath('appData'), 'FlowCraft');
+// Version 2.0.0 was called FlowCraft. Its folder stays in use where there is one.
+const NAME = app.getName();
+const former = join(app.getPath('appData'), 'FlowCraft');
 if (dataArg) app.setPath('userData', dataArg);
-else if (existsSync(join(FORMER, 'flowcraft.db')) && !existsSync(join(app.getPath('userData'), 'inflow.db')))
-  app.setPath('userData', FORMER);
+else if (existsSync(join(former, 'flowcraft.db')) && !existsSync(join(app.getPath('userData'), 'inflow.db'))) {
+  app.setPath('userData', former);
+  // macOS and GNOME look up the key for the passwords by this name, and do so before `ready`.
+  app.setName('FlowCraft');
+}
 
 // Two windows on one database would start two engines that fight over the same ports.
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -49,6 +53,7 @@ else void start();
 
 async function start() {
   await app.whenReady();
+  app.setName(NAME);
   const vault = new SecretVault();
   const args = [app.getPath('userData')];
   // Not for a folder that was chosen on purpose, such as the one of a check.
@@ -131,7 +136,7 @@ function serveUi() {
   protocol.handle('app', async (request) => {
     const { host, pathname } = new URL(request.url);
     const file = join(RENDERER, decodeURIComponent(pathname === '/' ? '/index.html' : pathname));
-    if (host !== 'inflow' || !file.startsWith(RENDERER)) return new Response(null, { status: 404 });
+    if (host !== 'flowcraft' || !file.startsWith(RENDERER)) return new Response(null, { status: 404 });
     const response = await net.fetch(pathToFileURL(file).toString()).catch(() => new Response(null, { status: 404 }));
     const headers = new Headers(response.headers);
     headers.set('Content-Security-Policy', CSP);

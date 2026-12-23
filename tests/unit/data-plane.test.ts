@@ -77,6 +77,14 @@ describe('data of version 1', () => {
       for (const s of readFileSync(join(dir, `${tag}.sql`), 'utf8').split('--> statement-breakpoint')) db.exec(s);
     db.exec(`PRAGMA user_version = ${mine.length}`);
     db.exec("INSERT INTO systems (id, name, role, description) VALUES ('erp', 'ERP', 'ERP', '')");
+    const channel = db.prepare(
+      `INSERT INTO channels (id, system_id, name, protocol, virtual_config, codec, correlation, behavior)
+       VALUES (?, 'erp', 'c', ?, ?, '{}', '{}', '{}')`,
+    );
+    channel.run('unset', 'opcua', '{"port":48400}');
+    channel.run('own', 'opcua', '{"port":48400,"path":"/UA/Own"}');
+    channel.run('none', 'opcua', null);
+    channel.run('other', 'rest', '{"port":80}');
     const run = db.prepare(
       `INSERT INTO runs (id, scenario_id, scenario_name, environment_id, environment_name, mode, status, started_at, snapshot)
        VALUES (?, 's', 'S', 'e', 'E', 'virtual', 'passed', ?, ?)`,
@@ -93,6 +101,16 @@ describe('data of version 1', () => {
     expect(adoptOldDatabase(join(to, '..', 'other.db'), `${from}.missing`)).toBe(false);
     const storage = new Storage(to);
     expect(await storage.list('systems')).toMatchObject([{ id: 'erp' }]);
+    // A default that changed with the name of the app must not move a server that others connect to.
+    const db = new DatabaseSync(to, { readOnly: true });
+    const configs = db.prepare('SELECT id, virtual_config AS c FROM channels ORDER BY id').all();
+    db.close();
+    expect(Object.fromEntries(configs.map((r) => [r.id, JSON.parse(String(r.c))]))).toEqual({
+      none: null,
+      other: { port: 80 },
+      own: { port: 48400, path: '/UA/Own' },
+      unset: { port: 48400, path: '/UA/FlowCraft' },
+    });
     // The analysis of a run looks for its subject, whatever it was called then.
     const { run, snapshot } = await storage.run('r7');
     expect(run).toMatchObject({ kind: 'scenario', scenarioName: 'S' });

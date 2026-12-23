@@ -15,6 +15,13 @@
       "when": 1797976156166,
       "tag": "0001_flowcraft",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797992825497,
+      "tag": "0002_keep_opcua_path",
+      "breakpoints": true
     }
   ]
 }
