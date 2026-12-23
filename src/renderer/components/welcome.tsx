@@ -3,6 +3,7 @@ import { useLocale } from '@/i18n/index.tsx';
 import { call } from '@/lib/api.ts';
 import { useErrorText } from '@/lib/queries.ts';
 import { show, toast } from '@/lib/store.ts';
+import { Logo } from './logo.tsx';
 import { Button } from './ui/button.tsx';
 
 export function useInstallSample() {
@@ -28,6 +29,7 @@ export function Welcome({ sample, action, onCreate }: { sample: boolean; action:
   return (
     <div className="grid h-full place-items-center p-8">
       <div className="grid max-w-md gap-4">
+        {sample && <Logo name className="mb-2 h-10 justify-self-start" />}
         <h1 className="font-semibold text-2xl leading-snug">{sample ? t.welcome.title : t.common.empty}</h1>
         {sample && <p className="text-muted-foreground">{t.welcome.text}</p>}
         <div className="flex flex-wrap gap-2">

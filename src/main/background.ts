@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { app, Menu, nativeImage, Tray } from 'electron';
+import { app, Menu, Tray } from 'electron';
 import type { Language } from '../shared/ipc.ts';
 import type { EngineProcess } from './engine-process.ts';
 import { followSettings } from './follow-settings.ts';
@@ -20,9 +20,10 @@ export class Background {
       this.tray?.destroy();
       this.tray = null;
     } else if (!this.tray) {
-      const icon = nativeImage.createFromPath(join(import.meta.dirname, '../../build/icon.png'));
+      // The .ico holds every size that Windows may ask for. The others take tray@2x.png on sharp screens.
+      const file = process.platform === 'win32' ? 'icon.ico' : 'tray.png';
       try {
-        this.tray = new Tray(icon.resize({ width: 18, height: 18 }));
+        this.tray = new Tray(join(import.meta.dirname, '../../build', file));
       } catch {
         // Some Linux desktops have no such place. The app then ends with its window.
         return;

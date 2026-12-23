@@ -24,6 +24,9 @@
   --bad: oklch(0.53 0.19 25);
   --warn: oklch(0.55 0.12 70);
   --busy: oklch(0.52 0.14 250);
+  --logo-in: #0e7c78;
+  --logo-ink: #0b2b2c;
+  --logo-dot: #e39a12;
 }
 .dark {
   color-scheme: dark;
@@ -40,6 +43,9 @@
   --bad: oklch(0.72 0.16 25);
   --warn: oklch(0.8 0.13 80);
   --busy: oklch(0.74 0.12 250);
+  --logo-in: #4fc4bc;
+  --logo-ink: #ffffff;
+  --logo-dot: #ffc14d;
 }
 @theme inline {
   --color-background: var(--background);
@@ -55,6 +61,9 @@
   --color-bad: var(--bad);
   --color-warn: var(--warn);
   --color-busy: var(--busy);
+  --color-logo-in: var(--logo-in);
+  --color-logo-ink: var(--logo-ink);
+  --color-logo-dot: var(--logo-dot);
   --font-sans:
     system-ui, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
   --font-mono:

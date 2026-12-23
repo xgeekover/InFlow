@@ -172,6 +172,8 @@ function createWindow() {
     minHeight: 560,
     show: false,
     title: 'InFlow',
+    // Windows and macOS take it from the app itself.
+    ...(process.platform === 'linux' && { icon: join(import.meta.dirname, '../../build/icon.png') }),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#101617' : '#f4f8f8',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),

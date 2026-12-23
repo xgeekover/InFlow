@@ -15,6 +15,7 @@ import {
 import { Component, Fragment, type ReactNode, useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Confirm } from '@/components/confirm.tsx';
+import { Logo } from '@/components/logo.tsx';
 import { LocaleProvider, useLocale } from '@/i18n/index.tsx';
 import { useSettings } from '@/lib/queries.ts';
 import { dismiss, type Page, toast, useStore } from '@/lib/store.ts';
@@ -106,8 +107,9 @@ function Shell() {
         aria-label={t.app.name}
         className="relative flex w-14 shrink-0 flex-col gap-0.5 overflow-y-auto border-r bg-surface p-2 xl:w-48"
       >
-        <div className="pt-1.5 pb-3 text-center font-semibold text-xs leading-tight xl:px-2 xl:text-left xl:text-sm">
-          {t.app.name}
+        <div className="grid shrink-0 justify-items-center pt-1.5 pb-3 xl:justify-items-start xl:px-2">
+          <Logo className="h-6 xl:hidden" />
+          <Logo name className="hidden h-6 xl:block" />
         </div>
         {(Object.keys(PAGES) as Page[]).map((p) => {
           const Icon = PAGES[p][0];
