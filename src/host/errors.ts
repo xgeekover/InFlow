@@ -55,10 +55,15 @@ const MAX_GROUPS = 200;
 const GROUPS_OF_ONE = 5;
 const BUCKETS = 60;
 /** What the number beside the page counts. */
-const LATELY_MS = 600_000;
+const LATELY_MINUTES = 10;
 /** Kept with the measurements, and for as long as they are. */
 const SUBJECT = 'errors';
 
+/** The period up to now, in whole parts, so that the bars stay where they are while time goes on. */
+function periodOf(minutes: number, now: number): { from: number; width: number } {
+  const width = (minutes * 60_000) / BUCKETS;
+  return { from: (Math.floor(now / width) - BUCKETS + 1) * width, width };
+}
 const keyOf = (r: Pick<Row, 'kind' | 'id'>) => `${r.kind}:${r.id}`;
 const kindOfError = (r: Row) => `${keyOf(r)}|${r.where}|${shapeOf(r.text)}`;
 /** What `r` says is added to `known`, and the later of the two says how it looks. */
@@ -211,19 +216,17 @@ export class ErrorLog {
     return this.store();
   }
 
-  /** Errors of the last ten minutes. */
+  /** Errors of the last ten minutes, the same period as on the page. */
   get lately(): number {
-    const since = this.now() - LATELY_MS;
+    const { from } = periodOf(LATELY_MINUTES, this.now());
     let n = 0;
     for (const w of this.windows)
-      if (w.ts >= since - WINDOW_MS) for (const r of w.read().rows) if (r.lastTs >= since) n += r.count;
+      if (w.ts >= from - WINDOW_MS) for (const r of w.read().rows) if (r.lastTs >= from) n += r.count;
     return n;
   }
 
   async overview(minutes: number): Promise<ErrorOverview> {
-    const width = (minutes * 60_000) / BUCKETS;
-    // Whole buckets, so that the bars stay where they are while time goes on.
-    const from = (Math.floor(this.now() / width) - BUCKETS + 1) * width;
+    const { from, width } = periodOf(minutes, this.now());
     const { since } = this;
     const parts = this.windows.map((w) => w.read());
     const [disk, open] = await Promise.all([

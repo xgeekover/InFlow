@@ -99,6 +99,16 @@ describe('the overview of errors', () => {
     expect(await log.overview(10)).toMatchObject({ groups: [], subjects: [{ failed: 0 }, { failed: 0 }] });
   });
 
+  it('gives the number beside the page and the page the same count, whenever it is asked', async () => {
+    const { make, pass } = world();
+    const log = make();
+    for (let second = 0; second < 900; second++) {
+      log.add(b, 'Status 503', { count: 20 });
+      pass(log, 1000);
+      if (second % 7 === 0) expect((await log.overview(10)).subjects[0]!.errors).toBe(log.lately);
+    }
+  });
+
   it('counts each error once, from memory and from the disk, also after a restart', async () => {
     const { make, pass, disk, clock } = world();
     const log = make();
