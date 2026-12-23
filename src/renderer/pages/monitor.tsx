@@ -41,7 +41,7 @@ export function MonitorPage() {
             ]}
           />
         </div>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-3">
+        <div data-full-rows className="grid grid-cols-5 gap-2 @3xl:gap-3">
           <Tile
             label={m.workflows}
             value={w.active}
@@ -108,7 +108,7 @@ export function MonitorPage() {
 
 function Tile({ label, value, note }: { label: string; value: number; note: string }) {
   return (
-    <div className="min-w-0 rounded-lg border bg-surface px-4 py-3">
+    <div className="min-w-0 rounded-lg border bg-surface px-3 py-3 @3xl:px-4">
       <div className="text-muted-foreground text-xs">{label}</div>
       <div className="font-semibold text-2xl tabular-nums leading-tight">{value.toLocaleString()}</div>
       <div className="text-muted-foreground text-xs tabular-nums">{note}</div>

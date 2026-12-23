@@ -116,8 +116,8 @@ const tab = (page: Page, n: number) => page.getByRole('tab').nth(n).click();
 const nav = (page: Page, to: string) => page.getByTestId(`nav-${to}`).click();
 /** The mark for unsaved work makes a header its widest. */
 const change = (page: Page, input: Locator) => input.pressSequentially('x').then(() => page.waitForTimeout(50));
-const save = async (page: Page, t: Locale) => {
-  await page.getByRole('button', { name: t.common.save, exact: true }).click();
+const undo = async (page: Page, t: Locale) => {
+  await page.keyboard.press('Backspace');
   await expect(page.getByText(t.common.unsaved, { exact: true })).toHaveCount(0);
 };
 /** Every page and every tab of it, with something in it. */
@@ -135,11 +135,11 @@ const STOPS: [string, (page: Page) => Promise<unknown>, after?: (page: Page, t: 
   ],
   ['workflow', (p) => nav(p, 'workflow')],
   ['pipeline', (p) => nav(p, 'pipeline')],
-  ['pipeline-unsaved', (p) => change(p, p.getByTestId('flow-properties').getByRole('textbox').first()), save],
+  ['pipeline-unsaved', (p) => change(p, p.getByTestId('flow-properties').getByRole('textbox').first()), undo],
   ['lines', (p) => nav(p, 'lines')],
   ['lines-station', (p) => p.getByTestId('station').nth(4).click()],
   ['loads', (p) => nav(p, 'loads')],
-  ['loads-unsaved', (p) => change(p, p.getByTestId('page-body').getByRole('textbox').first()), save],
+  ['loads-unsaved', (p) => change(p, p.getByTestId('page-body').getByRole('textbox').first()), undo],
   ['runs', (p) => nav(p, 'runs')],
   ['runs-steps', (p) => tab(p, 1)],
   ['runs-flow', (p) => tab(p, 2)],
