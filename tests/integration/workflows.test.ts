@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
+import { Limits } from '../../src/shared/ipc.ts';
 import { type FlowGraph, Workflow } from '../../src/shared/model.ts';
 import { behavior, rule } from '../helpers/bench.ts';
 import { startControlPlane } from '../helpers/control-plane.ts';
@@ -256,6 +257,21 @@ describe('workflow runtime', () => {
     expect((await w.finished(second.runId)).status).toBe('cancelled');
   });
 
+  it('keeps five hundred runs going at once', async () => {
+    w = await startControlPlane();
+    await w.invoke('settings.set', { limits: Limits.parse({ workflowRuns: 500 }) });
+    await flow('many', chain({ pause: ['delay', { ms: 4000 }], set: ['set', { values: { n: '{{input.n}}' } }] }), {
+      maxConcurrent: 500,
+      output: '{{n}}',
+    });
+    const runs = await Promise.all(
+      Array.from({ length: 500 }, (_, n) => w.invoke('workflow.start', { workflowId: 'many', input: { n } })),
+    );
+    let most = 0;
+    while (most < 500) most = Math.max(most, (await w.invoke('monitor.now', null)).workflows.active);
+    const ended = await Promise.all(runs.map((r) => w.finished(r.runId)));
+    expect(ended.every((e) => e.status === 'passed')).toBe(true);
+  });
   it('parents that wait do not block their children', async () => {
     w = await startControlPlane();
     await w.invoke('settings.set', {
