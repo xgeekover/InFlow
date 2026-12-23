@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
+import type { ElectronApplication, Page } from '@playwright/test';
 import { expect, installSample, launch, pick, run, test } from './app.ts';
 
 test('the sample factory runs from first start to trace and reports', async ({ desk: { app, page }, dataDir }) => {
@@ -17,7 +18,7 @@ test('the sample factory runs from first start to trace and reports', async ({ d
   await expect(page.getByTestId('steps')).toContainText('orderNo');
   await page.getByRole('tab', { name: '흐름 추적' }).click();
   const sequence = page.getByTestId('sequence');
-  for (const lane of ['FlowCraft', 'MES', 'Robot Cell', 'Line PLC', 'ERP'])
+  for (const lane of ['InFlow', 'MES', 'Robot Cell', 'Line PLC', 'ERP'])
     await expect(sequence.getByText(lane, { exact: true })).toBeVisible();
   await sequence.getByRole('button', { name: /work-orders/ }).click();
   await expect(page.getByTestId('message-detail')).toContainText('DOOR-FR');
@@ -130,7 +131,7 @@ test('a scenario built by hand: systems, virtual server, designer, branch, loop,
   await second.app.close();
 });
 
-test('unsaved work, language, theme and environment modes', async ({ desk: { page } }) => {
+test('unsaved work, language and environment modes', async ({ desk: { page } }) => {
   await installSample(page);
   await page.getByTestId('add-delay').click();
   await expect(page.getByText('저장 안 됨')).toBeVisible();
@@ -148,8 +149,6 @@ test('unsaved work, language, theme and environment modes', async ({ desk: { pag
   await expect(page.getByText('저장했습니다').first()).toBeVisible();
 
   await page.getByTestId('nav-settings').click();
-  await pick(page, '테마', '어둡게');
-  await expect(page.locator('html')).toHaveClass(/dark/);
   await pick(page, '언어', 'English');
   await expect(page.getByTestId('nav-designer')).toHaveText('E2E scenarios');
 });
@@ -217,14 +216,14 @@ test('the window has no way out of the sandbox', async ({ dataDir }) => {
   const seen = await page.evaluate(async () => {
     const tries = {
       node: typeof (globalThis as { require?: unknown }).require + typeof (globalThis as { process?: unknown }).process,
-      api: Object.keys(window.flowcraft).sort().join(),
+      api: Object.keys(window.inflow).sort().join(),
       network: await fetch('http://127.0.0.1:1').then(
         () => 'open',
         () => 'blocked',
       ),
       evaluated: '',
-      unknown: await window.flowcraft.invoke('exportReport' as never, null as never),
-      bad: await window.flowcraft.invoke('run.start', { scenarioId: 1 } as never),
+      unknown: await window.inflow.invoke('exportReport' as never, null as never),
+      bad: await window.inflow.invoke('run.start', { scenarioId: 1 } as never),
     };
     try {
       tries.evaluated = String(new Function('return 1')());
@@ -251,6 +250,50 @@ test('the window has no way out of the sandbox', async ({ dataDir }) => {
   });
   await page.waitForTimeout(300);
   expect(app.windows()).toHaveLength(1);
-  expect(page.url()).toMatch(/^app:\/\/flowcraft/);
+  expect(page.url()).toMatch(/^app:\/\/inflow/);
   await app.close();
+});
+
+test('dark is the first theme, and light, dark or the system can be chosen for good', async ({ dataDir }) => {
+  const html = (page: Page) => page.locator('html');
+  const asked = (app: ElectronApplication) => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
+  let { app, page } = await launch(dataDir);
+  await page.getByTestId('nav-settings').click();
+  await expect(page.getByLabel('테마', { exact: true })).toHaveText('다크');
+  await expect(html(page)).toHaveClass(/dark/);
+  expect(await asked(app)).toBe('dark');
+
+  await pick(page, '테마', '라이트');
+  await expect(html(page)).not.toHaveClass(/dark/);
+  await expect.poll(() => asked(app)).toBe('light');
+  await app.close();
+
+  ({ app, page } = await launch(dataDir));
+  await expect.poll(() => asked(app)).toBe('light');
+  await expect(html(page)).not.toHaveClass(/dark/);
+  await page.getByTestId('nav-settings').click();
+  await pick(page, '테마', '시스템');
+  await expect.poll(() => asked(app)).toBe('system');
+  const system = await app.evaluate(({ nativeTheme }) => nativeTheme.shouldUseDarkColors);
+  await expect(html(page)).toHaveClass(system ? /dark/ : /^(?!.*dark)/);
+  await app.close();
+});
+
+test('the data from when the app was called FlowCraft stays in use', async ({ dataDir }) => {
+  test.skip(process.platform !== 'linux', 'Only there can a test choose where the folders of apps are');
+  const former = join(dataDir, 'FlowCraft');
+  const first = await launch(former);
+  await installSample(first.page);
+  await first.app.close();
+  for (const end of ['', '-wal', '-shm'])
+    if (existsSync(join(former, `inflow.db${end}`)))
+      renameSync(join(former, `inflow.db${end}`), join(former, `flowcraft.db${end}`));
+
+  const { app, page } = await launch(null, { XDG_CONFIG_HOME: dataDir });
+  await page.getByTestId('nav-designer').click();
+  await expect(page.getByTestId('node-start')).toBeVisible();
+  expect(await app.evaluate(({ app: electron }) => electron.getPath('userData'))).toBe(former);
+  await app.close();
+  expect(existsSync(join(former, 'inflow.db'))).toBe(false);
+  expect(existsSync(join(dataDir, 'InFlow', 'inflow.db'))).toBe(false);
 });

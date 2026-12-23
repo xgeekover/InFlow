@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { EventName, FlowCraftApi } from '../shared/ipc.ts';
+import type { EventName, InFlowApi } from '../shared/ipc.ts';
 
 // Written out here because a sandboxed preload cannot load other modules.
 const EVENTS: EventName[] = [
@@ -13,15 +13,15 @@ const EVENTS: EventName[] = [
   'settings.changed',
 ];
 
-const api: FlowCraftApi = {
-  invoke: (name, input) => ipcRenderer.invoke('flowcraft', name, input ?? null),
+const api: InFlowApi = {
+  invoke: (name, input) => ipcRenderer.invoke('inflow', name, input ?? null),
   on: (name, listener) => {
     if (!EVENTS.includes(name)) throw new Error('Unknown event');
     const handler = (_event: unknown, data: Parameters<typeof listener>[0]) => listener(data);
-    ipcRenderer.on(`flowcraft:${name}`, handler);
+    ipcRenderer.on(`inflow:${name}`, handler);
     return () => {
-      ipcRenderer.off(`flowcraft:${name}`, handler);
+      ipcRenderer.off(`inflow:${name}`, handler);
     };
   },
 };
-contextBridge.exposeInMainWorld('flowcraft', api);
+contextBridge.exposeInMainWorld('inflow', api);

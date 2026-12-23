@@ -1,4 +1,4 @@
-// Modbus TCP for FlowCraft, in one file without any dependency.
+// Modbus TCP for InFlow, in one file without any dependency.
 // See ../../README.md for what each function has to do.
 import { connect, createServer } from 'node:net';
 

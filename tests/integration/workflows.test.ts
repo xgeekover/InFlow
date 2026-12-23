@@ -144,7 +144,7 @@ describe('workflow runtime', () => {
     const { runId } = await w.invoke('workflow.start', { workflowId: 'w' });
     while ((await steps(runId, 'id')).length === 0) await wait(20);
     await w.stop();
-    const db = new DatabaseSync(join(w.dir, 'flowcraft.db'));
+    const db = new DatabaseSync(join(w.dir, 'inflow.db'));
     const kept = db.prepare('SELECT key, value FROM run_state').all() as { key: string; value: Uint8Array }[];
     db.close();
     expect(kept.map((k) => k.key)).toContain('one@');
@@ -383,7 +383,7 @@ describe('workflow runtime', () => {
     const kept = await w.invoke('workflow.start', { workflowId: 'other' });
     await wait(50);
     await w.stop();
-    const db = new DatabaseSync(join(w.dir, 'flowcraft.db'));
+    const db = new DatabaseSync(join(w.dir, 'inflow.db'));
     db.exec(`DELETE FROM snapshots WHERE data LIKE '%"id":"long"%'`);
     db.close();
     w = await startControlPlane(w.dir);

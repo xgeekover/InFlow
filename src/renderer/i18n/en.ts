@@ -1,7 +1,7 @@
 import type { Locale } from './ko.ts';
 
 const en: Locale = {
-  app: { name: 'FlowCraft' },
+  app: { name: 'InFlow' },
   nav: {
     monitor: 'Overview',
     workflow: 'Workflows',
@@ -57,7 +57,7 @@ const en: Locale = {
     simulation: 'Simulation',
     hybrid: 'Hybrid',
     realHelp: 'Connects to the real ERP, MES and PLC.',
-    simulationHelp: 'FlowCraft plays every system.',
+    simulationHelp: 'InFlow plays every system.',
     hybridHelp: 'Choose real or simulated for each system.',
     useReal: 'Real',
     useVirtual: 'Simulated',
@@ -593,7 +593,7 @@ const en: Locale = {
     offset: 'Elapsed',
     p95: 'p95 latency',
     avg: 'Average',
-    app: 'FlowCraft',
+    app: 'InFlow',
     figures: 'Figures',
     startedBy: 'Started by',
     byUser: 'By hand',
@@ -625,7 +625,7 @@ const en: Locale = {
     title: 'Settings',
     language: 'Language',
     theme: 'Theme',
-    system: 'Follow the system',
+    system: 'System',
     light: 'Light',
     dark: 'Dark',
     security: 'Credential protection',

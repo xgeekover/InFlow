@@ -90,7 +90,7 @@ export const Limits = z.object({
 export type Limits = z.infer<typeof Limits>;
 export const Settings = z.object({
   language: z.enum(['ko', 'en']).default('ko'),
-  theme: z.enum(['system', 'light', 'dark']).default('system'),
+  theme: z.enum(['light', 'dark', 'system']).default('dark'),
   ai: AiSettings.default(() => AiSettings.parse({})),
   limits: Limits.default(() => Limits.parse({})),
   /** The only folder that file steps can reach. Empty: `files` in the data folder. */
@@ -102,7 +102,7 @@ export type Settings = z.infer<typeof Settings>;
 /** Without defaults: a field that is not sent must stay as it is, not go back to its first value. */
 export const SettingsPatch = z.object({
   language: z.enum(['ko', 'en']).optional(),
-  theme: z.enum(['system', 'light', 'dark']).optional(),
+  theme: z.enum(['light', 'dark', 'system']).optional(),
   ai: AiSettings.optional(),
   limits: Limits.optional(),
   background: z.boolean().optional(),
@@ -447,7 +447,7 @@ export const EVENT_NAMES: EventName[] = [
 export type IpcResult<T> =
   { ok: true; data: T } | { ok: false; error: { code: string; message: string; issues?: unknown } };
 
-export interface FlowCraftApi {
+export interface InFlowApi {
   invoke<K extends RequestName>(name: K, input: RequestInput<K>): Promise<IpcResult<Responses[K]>>;
   on<K extends EventName>(name: K, listener: (data: Events[K]) => void): () => void;
 }

@@ -87,7 +87,7 @@ describe('data of version 1', () => {
   };
   it('comes along with the first start, and only then', async () => {
     const from = old();
-    const to = join(mkdtempSync(join(tmpdir(), 'new-')), 'flowcraft.db');
+    const to = join(mkdtempSync(join(tmpdir(), 'new-')), 'inflow.db');
     expect(adoptOldDatabase(to, from)).toBe(true);
     expect(adoptOldDatabase(to, from)).toBe(false);
     expect(adoptOldDatabase(join(to, '..', 'other.db'), `${from}.missing`)).toBe(false);

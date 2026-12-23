@@ -709,7 +709,7 @@ function Sequence({ messages, defs }: { messages: TraceRow[]; defs: Pick<Definit
                     </Badge>
                   ))}
                   {h.transitMs !== null && (
-                    <span className="font-mono text-muted-foreground tabular-nums">
+                    <span className="whitespace-nowrap font-mono text-muted-foreground tabular-nums">
                       {duration(Math.max(0, h.transitMs))}
                     </span>
                   )}

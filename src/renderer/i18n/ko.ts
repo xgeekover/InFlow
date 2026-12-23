@@ -1,6 +1,6 @@
 /** Korean is the source of truth for the shape; `en.ts` has to cover every key. */
 const ko = {
-  app: { name: 'FlowCraft' },
+  app: { name: 'InFlow' },
   nav: {
     monitor: '현황',
     workflow: '업무 흐름',
@@ -56,7 +56,7 @@ const ko = {
     simulation: 'Simulation',
     hybrid: 'Hybrid',
     realHelp: '실제 ERP·MES·PLC에 연결합니다.',
-    simulationHelp: 'FlowCraft가 모든 시스템을 대신합니다.',
+    simulationHelp: 'InFlow가 모든 시스템을 대신합니다.',
     hybridHelp: '시스템마다 실제와 가상을 고릅니다.',
     useReal: '실제',
     useVirtual: '가상',
@@ -592,7 +592,7 @@ const ko = {
     offset: '경과',
     p95: '95% 응답시간',
     avg: '평균',
-    app: 'FlowCraft',
+    app: 'InFlow',
     figures: '수치',
     startedBy: '시작한 곳',
     byUser: '직접 실행',
@@ -624,9 +624,9 @@ const ko = {
     title: '설정',
     language: '언어',
     theme: '테마',
-    system: '시스템 설정 따름',
-    light: '밝게',
-    dark: '어둡게',
+    system: '시스템',
+    light: '라이트',
+    dark: '다크',
     security: '자격증명 보호',
     securityOs: '비밀번호를 OS 키 저장소로 암호화해 저장합니다.',
     securityMemory:

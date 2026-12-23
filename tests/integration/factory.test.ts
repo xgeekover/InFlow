@@ -26,7 +26,7 @@ async function factory() {
     kafka: { protocol: 'kafka', realConfig: { brokers: BROKERS[0]! } },
     db: {
       protocol: 'postgresql',
-      realConfig: { host: HOST, database: 'flowcraft', user: 'postgres', password: { $secret: 'pw' } },
+      realConfig: { host: HOST, database: 'inflow', user: 'postgres', password: { $secret: 'pw' } },
     },
     plc: { protocol: 'tcp', virtualConfig: { port: plc } },
     mes: {

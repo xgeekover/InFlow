@@ -61,8 +61,8 @@ export function SettingsPage() {
               <Select
                 id={id}
                 value={settings.theme}
-                onChange={(v) => void set({ theme: v as 'system' })}
-                options={(['system', 'light', 'dark'] as const).map((v) => ({ value: v, label: s[v] }))}
+                onChange={(v) => void set({ theme: v as 'dark' })}
+                options={(['light', 'dark', 'system'] as const).map((v) => ({ value: v, label: s[v] }))}
               />
             )}
           </Field>

@@ -68,7 +68,7 @@ class OpcUaClient implements Endpoint {
     if ((mode === 'None') !== (policy === 'None'))
       throw new Error('Security mode and policy must both be None, or both be set');
     const client = OPCUAClient.create({
-      applicationName: 'FlowCraft',
+      applicationName: 'InFlow',
       endpointMustExist: false,
       securityMode: MessageSecurityMode[mode],
       securityPolicy: SecurityPolicy[policy],
@@ -249,7 +249,7 @@ class OpcUaSimulator implements Endpoint {
       // `hostname` is only the advertised name; without `host` the server listens on every interface.
       host: String(config.host),
       port: Number(config.port),
-      resourcePath: String(config.path || '/UA/FlowCraft'),
+      resourcePath: String(config.path || '/UA/InFlow'),
       nodeset_filename: [nodesets.standard],
       // A simulator exists to be connected to, so it accepts any client certificate.
       serverCertificateManager: await certificates(this.ctx.dataDir, 'server', true),
@@ -261,7 +261,7 @@ class OpcUaSimulator implements Endpoint {
       ],
       securityModes: [MessageSecurityMode.None, MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt],
       allowAnonymous: true,
-      buildInfo: { productName: 'FlowCraft Simulator' },
+      buildInfo: { productName: 'InFlow Simulator' },
     });
     this.server = server;
     await server.initialize();

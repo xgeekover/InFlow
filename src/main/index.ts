@@ -1,14 +1,17 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, Menu, net, protocol, session } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeTheme, net, protocol, session } from 'electron';
+import { databaseFile } from '../shared/data-files.ts';
 import { Background } from './background.ts';
 import { EngineProcess } from './engine-process.ts';
+import { followSettings } from './follow-settings.ts';
 import { registerIpc } from './ipc.ts';
 import { SecretVault } from './secret-vault.ts';
 import { runSelfCheck } from './self-check.ts';
 
 const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
-const ORIGIN = 'app://flowcraft';
+const ORIGIN = 'app://inflow';
 const RENDERER = join(import.meta.dirname, '../renderer');
 
 // Nothing on disk is reachable except the UI's own files, and nothing on the network at all.
@@ -33,7 +36,12 @@ app.commandLine.appendSwitch('disable-background-networking');
 
 const selfCheck = process.argv.find((a) => a.startsWith('--self-check='))?.slice('--self-check='.length);
 const dataArg = process.argv.find((a) => a.startsWith('--data-dir='))?.slice('--data-dir='.length);
+// Version 2.0.0 was called FlowCraft. Its folder stays in use, because the key that the OS gives us
+// for the passwords and the places of the streams belong to it.
+const FORMER = join(app.getPath('appData'), 'FlowCraft');
 if (dataArg) app.setPath('userData', dataArg);
+else if (existsSync(join(FORMER, 'flowcraft.db')) && !existsSync(join(app.getPath('userData'), 'inflow.db')))
+  app.setPath('userData', FORMER);
 
 // Two windows on one database would start two engines that fight over the same ports.
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -61,6 +69,11 @@ async function start() {
       ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
       : null,
   );
+  // Title bar, menus and dialogs follow too, and so does what the UI hears about the system.
+  nativeTheme.themeSource = 'dark';
+  followSettings(engine, (s) => {
+    nativeTheme.themeSource = s.theme;
+  });
   registerIpc(engine, vault, isTrusted);
   createWindow();
   engine.start();
@@ -98,7 +111,7 @@ async function start() {
 
 function tellOldDataLeft(old: string, reason: string) {
   const ko = app.getLocale().startsWith('ko');
-  const mine = join(app.getPath('userData'), 'flowcraft.db');
+  const mine = databaseFile(app.getPath('userData'));
   void dialog.showMessageBox({
     type: 'warning',
     message: ko
@@ -106,7 +119,7 @@ function tellOldDataLeft(old: string, reason: string) {
       : 'The data of the previous version could not be taken over.',
     detail: ko
       ? `새 자료로 시작합니다. 이전 파일은 그대로 있습니다.\n${old}\n\n원인: ${reason}\n\n다시 시도하려면 앱을 끝내고 다음 파일을 다른 곳으로 옮긴 뒤 다시 시작하세요.\n${mine}`
-      : `FlowCraft starts with new data. The old file is unchanged.\n${old}\n\nReason: ${reason}\n\nTo try again, quit, move this file elsewhere and start again.\n${mine}`,
+      : `InFlow starts with new data. The old file is unchanged.\n${old}\n\nReason: ${reason}\n\nTo try again, quit, move this file elsewhere and start again.\n${mine}`,
   });
 }
 
@@ -118,7 +131,7 @@ function serveUi() {
   protocol.handle('app', async (request) => {
     const { host, pathname } = new URL(request.url);
     const file = join(RENDERER, decodeURIComponent(pathname === '/' ? '/index.html' : pathname));
-    if (host !== 'flowcraft' || !file.startsWith(RENDERER)) return new Response(null, { status: 404 });
+    if (host !== 'inflow' || !file.startsWith(RENDERER)) return new Response(null, { status: 404 });
     const response = await net.fetch(pathToFileURL(file).toString()).catch(() => new Response(null, { status: 404 }));
     const headers = new Headers(response.headers);
     headers.set('Content-Security-Policy', CSP);
@@ -151,7 +164,8 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 700,
     show: false,
-    title: 'FlowCraft',
+    title: 'InFlow',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#101617' : '#f4f8f8',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       sandbox: true,

@@ -20,7 +20,7 @@ interface Db {
 const DBS: Db[] = [
   {
     protocol: 'postgresql',
-    config: { database: 'flowcraft', user: 'postgres' },
+    config: { database: 'inflow', user: 'postgres' },
     ddl: `CREATE TABLE ${table} (id int primary key, name text, qty numeric(10,2), at timestamptz default now())`,
     insert: `INSERT INTO ${table} (id, name, qty) VALUES ($1, $2, $3)`,
     binds: (...v) => v,
@@ -30,7 +30,7 @@ const DBS: Db[] = [
   },
   {
     protocol: 'mariadb',
-    config: { database: 'flowcraft', user: 'root' },
+    config: { database: 'inflow', user: 'root' },
     ddl: `CREATE TABLE ${table} (id int primary key, name varchar(50), qty decimal(10,2), at datetime default now())`,
     insert: `INSERT INTO ${table} (id, name, qty) VALUES (?, ?, ?)`,
     binds: (...v) => v,
@@ -129,7 +129,7 @@ describe.each(DBS)('$protocol on a real server', (db) => {
 describe.each([
   {
     adapter: postgresAdapter,
-    config: { port: 5432, database: 'flowcraft', user: 'postgres' },
+    config: { port: 5432, database: 'inflow', user: 'postgres' },
     types: ['timestamptz', 'timestamp'],
     now: "'2026-01-01 00:00:00.123456+00'",
     after: (t: string) => `SELECT id, at FROM ${t} WHERE at > $1`,
@@ -138,7 +138,7 @@ describe.each([
   },
   {
     adapter: mariadbAdapter,
-    config: { port: 3306, database: 'flowcraft', user: 'root' },
+    config: { port: 3306, database: 'inflow', user: 'root' },
     types: ['datetime(6)'],
     now: "'2026-01-01 00:00:00.123456'",
     after: (t: string) => `SELECT id, at FROM ${t} WHERE at > ?`,

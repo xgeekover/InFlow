@@ -534,3 +534,22 @@ describe('inbox', () => {
     await source.close();
   });
 });
+
+describe('the name that brokers know a stream by', () => {
+  it('stays the old one for a stream from before the app was renamed', () => {
+    const file = () => join(mkdtempSync(join(tmpdir(), 'fc-')), 's.db');
+    const fresh = new StreamStore(file());
+    expect(fresh.brokerName()).toBe('inflow');
+    fresh.installation();
+    expect(fresh.brokerName()).toBe('inflow');
+    fresh.close();
+    const at = file();
+    const former = new StreamStore(at);
+    // Version 2.0.0 asked for this whenever a stream began to listen.
+    former.installation();
+    former.close();
+    const again = new StreamStore(at);
+    expect(again.brokerName()).toBe('flowcraft');
+    again.close();
+  });
+});

@@ -26,7 +26,7 @@ await w.save('channels', {
   systemId: 's',
   name: 'pg',
   protocol: 'postgresql',
-  realConfig: { host: HOST, database: 'flowcraft', user: 'postgres', password: { $secret: 'pw' } } as never,
+  realConfig: { host: HOST, database: 'inflow', user: 'postgres', password: { $secret: 'pw' } } as never,
 });
 const topics = { in: await topic('all-in', 4), out: await topic('all-out', 4), rows: fresh('all/rows') };
 
@@ -145,7 +145,7 @@ const watch = setInterval(async () => {
   memory.push({
     at: Math.round((Date.now() - start) / 1000),
     rss: process.memoryUsage().rss / 1e6,
-    db: statSync(join(w.dir, 'flowcraft.db')).size / 1e6,
+    db: statSync(join(w.dir, 'inflow.db')).size / 1e6,
   });
   worstDelay = Math.max(worstDelay, delay);
   delay = 0;

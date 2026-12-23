@@ -77,7 +77,7 @@ ${
 ${x.data === null || x.data === undefined ? '' : `<pre>${esc(clip(typeof x.data === 'string' ? x.data : JSON.stringify(x.data, null, 2), 4000))}</pre>`}</div></details>`;
 
   return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${esc(run.scenarioName)} · ${esc(w.title)}</title><style>${CSS}</style></head><body>
-<h1>${esc(run.scenarioName)}</h1><p class="soft">${esc(w.kinds[run.kind])} · ${esc(w.title)} · FlowCraft</p>
+<h1>${esc(run.scenarioName)}</h1><p class="soft">${esc(w.kinds[run.kind])} · ${esc(w.title)} · InFlow</p>
 <p class="status">${status(run.status)}</p>
 <dl class="facts">${fact(w.environment, esc(run.environmentName))}${fact(w.mode, esc(run.mode[0]!.toUpperCase() + run.mode.slice(1)))}${fact(w.started, esc(stamp(run.startedAt, language)))}${run.finishedAt ? fact(w.duration, `${ms(run.finishedAt - run.startedAt)} ms`) : ''}</dl>
 ${s?.firstError ? `<div class="first"><b class="bad">${esc(w.firstError)}</b><div>${esc(s.firstError)}</div></div>` : ''}

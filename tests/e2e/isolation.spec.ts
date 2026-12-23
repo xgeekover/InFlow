@@ -9,7 +9,7 @@ import { expect, test } from './app.ts';
 const ask = async <K extends RequestName>(page: Page, name: K, input: RequestInput<K>): Promise<Responses[K]> => {
   const r = await page.evaluate(
     ([n, i]) =>
-      (window as unknown as { flowcraft: { invoke(n: unknown, i: unknown): Promise<unknown> } }).flowcraft.invoke(n, i),
+      (window as unknown as { inflow: { invoke(n: unknown, i: unknown): Promise<unknown> } }).inflow.invoke(n, i),
     [name, input] as const,
   );
   const { ok, data, error } = r as { ok: boolean; data: Responses[K]; error?: { message: string } };

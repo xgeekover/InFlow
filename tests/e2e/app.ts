@@ -6,13 +6,19 @@ import { test as base, type ElectronApplication, _electron as electron, expect, 
 
 const root = resolve(import.meta.dirname, '../..');
 
-export async function launch(dataDir: string): Promise<{ app: ElectronApplication; page: Page; problems: string[] }> {
-  const args = [root, `--data-dir=${dataDir}`];
+export async function launch(
+  dataDir: string | null,
+  env: Record<string, string> = {},
+): Promise<{ app: ElectronApplication; page: Page; problems: string[] }> {
+  const args = [root, ...(dataDir ? [`--data-dir=${dataDir}`] : [])];
   // Containers and CI have no user namespaces for Chromium's sandbox.
   if (process.platform === 'linux') args.unshift('--no-sandbox');
   const app = await electron.launch({
     executablePath: createRequire(import.meta.url)('electron') as unknown as string,
     args,
+    env: { ...(process.env as Record<string, string>), ...env },
+    // Playwright would pretend that the system is light, whatever the app asks for.
+    colorScheme: null,
   });
   const page = await app.firstWindow();
   const problems: string[] = [];

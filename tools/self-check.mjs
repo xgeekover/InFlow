@@ -18,13 +18,13 @@ function findExecutable() {
     return join(
       dist,
       'win-unpacked',
-      first(join(dist, 'win-unpacked'), (f) => /FlowCraft\.exe$/.test(f)),
+      first(join(dist, 'win-unpacked'), (f) => /InFlow\.exe$/.test(f)),
     );
   if (process.platform === 'darwin') {
-    const folder = first(dist, (f) => /^mac/.test(f) && existsSync(join(dist, f, 'FlowCraft.app')));
-    return join(dist, folder, 'FlowCraft.app', 'Contents', 'MacOS', 'FlowCraft');
+    const folder = first(dist, (f) => /^mac/.test(f) && existsSync(join(dist, f, 'InFlow.app')));
+    return join(dist, folder, 'InFlow.app', 'Contents', 'MacOS', 'InFlow');
   }
-  return join(dist, 'linux-unpacked', 'flowcraft');
+  return join(dist, 'linux-unpacked', 'inflow');
 }
 
 const PW = 'wb_test_Pw1';
@@ -47,8 +47,8 @@ const target = (name, protocol, realConfig, secret) => ({
 const servers = [
   target('kafka', 'kafka', { brokers: `${host}:9092` }),
   target('mqtt', 'mqtt', { url: `mqtt://${host}:1883` }),
-  target('postgresql', 'postgresql', { host, database: 'flowcraft', user: 'postgres' }, PW),
-  target('mariadb', 'mariadb', { host, database: 'flowcraft', user: 'root' }, PW),
+  target('postgresql', 'postgresql', { host, database: 'inflow', user: 'postgres' }, PW),
+  target('mariadb', 'mariadb', { host, database: 'inflow', user: 'root' }, PW),
   target('mssql', 'mssql', { host, database: 'master', user: 'sa', tlsVerify: false }, PW),
   target('oracle', 'oracle', { host, service: 'FREEPDB1', user: 'system' }, PW),
 ];
