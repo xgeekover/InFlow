@@ -446,11 +446,11 @@ describe('event streams on real servers', () => {
       Array.from({ length: 8000 }, (_, i) => ({ seq: i, text: `${i}`.repeat(4000) })),
       40,
     );
-    const g = await until(
+    // The reason is cleared as soon as the worker is back, so both are looked for in the same status.
+    await until(
       () => status('greedy'),
-      (s) => s!.restarts > 0,
+      (s) => s!.restarts > 0 && /memory/.test(s!.reason),
     );
-    expect(g!.reason).toMatch(/memory/);
     const ok = await drained('good', 8000);
     expect(ok).toMatchObject({ restarts: 0, state: 'running' });
   });
