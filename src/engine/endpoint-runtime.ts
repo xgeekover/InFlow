@@ -1,3 +1,6 @@
+import { appendFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { MessageCodec } from '../core/codec.ts';
 import { createCodec } from '../core/codec.ts';
 import { evaluateGroup } from '../core/condition.ts';
@@ -119,6 +122,7 @@ export class EndpointRuntime implements EndpointHandle {
   private setState(state: EndpointState, reason = '') {
     if (this.status === state) return;
     this.status = state;
+    appendFileSync(join(tmpdir(), 'diag.log'), `${new Date().toISOString()} ${process.pid} ${`DIAG ${Math.round(performance.now())} ${this.adapter.manifest.protocol} ${this.side} ${state} ${reason ?? ''}`}\n`);
     this.events.state(state, this.masker.text(reason));
   }
 

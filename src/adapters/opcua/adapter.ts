@@ -1,3 +1,5 @@
+import { appendFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import dns from 'node:dns';
 import { join } from 'node:path';
 import {
@@ -47,13 +49,17 @@ function useHostName() {
   dns.lookup = lookup;
 }
 useHostName();
+const at = (what: string) => appendFileSync(join(tmpdir(), 'diag.log'), `${new Date().toISOString()} ${process.pid} ${`DIAG ${Math.round(performance.now())} ${what}`}\n`);
+at('adapter loaded');
 
 async function certificates(dataDir: string, role: 'client' | 'server', acceptUnknown: boolean) {
+  at(`certificates ${role}`);
   const manager = new OPCUACertificateManager({
     rootFolder: join(dataDir, 'opcua', role),
     automaticallyAcceptUnknownCertificate: acceptUnknown,
   });
   await manager.initialize();
+  at(`certificates ${role} done`);
   return manager;
 }
 
@@ -97,14 +103,18 @@ class OpcUaClient implements Endpoint {
     client.on('backoff', () => {});
     const timer = setTimeout(() => void client.disconnect().catch(() => {}), Number(config.connectTimeoutMs ?? 5000));
     try {
+      at('client connect');
       await client.connect(String(config.url));
+      at('client connected');
       this.session = await client.createSession(
         config.user
           ? { type: UserTokenType.UserName, userName: String(config.user), password: String(config.password ?? '') }
           : { type: UserTokenType.Anonymous },
       );
+      at('client session');
       this.client = client;
       await this.monitor();
+      at('client monitors');
     } catch (e) {
       this.client = null;
       this.session = null;
@@ -280,7 +290,9 @@ class OpcUaSimulator implements Endpoint {
       buildInfo: { productName: 'InFlow Simulator' },
     });
     this.server = server;
+    at('server created');
     await server.initialize();
+    at('server initialized');
     const space = server.engine.addressSpace!;
     const namespace = space.getOwnNamespace();
     const device = namespace.addObject({ organizedBy: space.rootFolder.objects, browseName: 'Simulator' });
@@ -317,7 +329,9 @@ class OpcUaSimulator implements Endpoint {
         },
       });
     }
+    at('variables');
     await server.start();
+    at('server started');
   }
   async close() {
     const server = this.server;

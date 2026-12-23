@@ -1,0 +1,31 @@
+name: Diagnose OPC UA on macOS
+on: { push: { branches: ["diag/**"] } }
+permissions: { contents: read }
+jobs:
+  plain:
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, ubuntu-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: node tools/diag-opcua.ts
+      - run: node tools/diag-opcua.ts
+      - run: OPCUA_PKI_USE_POLLING=true node tools/diag-opcua.ts
+  packaged:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run build && npx electron-builder --mac dir --arm64 --publish never
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+      - run: node tools/self-check.mjs; head -80 $TMPDIR/diag.log; rm $TMPDIR/diag.log
+      - if: "!cancelled()"
+        run: node tools/self-check.mjs; head -80 $TMPDIR/diag.log; rm $TMPDIR/diag.log
+      - if: "!cancelled()"
+        run: node tools/self-check.mjs --unpacked; head -80 $TMPDIR/diag.log
