@@ -5,6 +5,7 @@ import { Settings } from '../shared/ipc.ts';
 import type { Definitions, EntityKind, EntityOf, Environment } from '../shared/model.ts';
 import { AppError } from '../shared/rpc.ts';
 import type { EndpointPool } from './endpoint-pool.ts';
+import { ErrorLog } from './errors.ts';
 import type { StorageClient } from './storage-client.ts';
 
 /** What every part of the control plane works with. */
@@ -14,6 +15,7 @@ export class HostContext {
   readonly manifests: AdapterManifest[];
   readonly dataDir: string;
   readonly emit: <K extends EventName>(name: K, data: Events[K]) => void;
+  readonly errors: ErrorLog;
   /** Goes up with every change of a definition, so that nothing works with an outdated copy. */
   version = 0;
   private current = Settings.parse({});
@@ -25,6 +27,7 @@ export class HostContext {
     this.manifests = deps.manifests;
     this.dataDir = deps.dataDir;
     this.emit = deps.emit;
+    this.errors = new ErrorLog(deps.storage);
   }
 
   manifest = (protocol: string): AdapterManifest => {

@@ -30,6 +30,7 @@ const METHODS = [
   'metrics',
   'dropMetrics',
   'runs',
+  'runCounts',
   'run',
   'removeRun',
   'append',

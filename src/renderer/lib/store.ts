@@ -37,6 +37,9 @@ interface State {
   open: Partial<Record<OpenKind, string | null>>;
   environmentId: string | null;
   selectedRun: string | null;
+  /** What a run opens with, when it is not its overview. */
+  runView: 'failed' | null;
+  monitorTab: 'performance' | 'errors';
   runs: Record<string, RunView>;
   /** The newest run of each scenario and workflow that was started here. */
   latest: Record<string, string>;
@@ -57,6 +60,8 @@ export const useStore = create<State>((set) => ({
   open: {},
   environmentId: localStorage.getItem('environment'),
   selectedRun: null,
+  runView: null,
+  monitorTab: 'performance',
   runs: {},
   latest: {},
   monitor: null,
@@ -86,8 +91,9 @@ export function leave(next: () => void) {
 }
 export const show = (kind: OpenKind, id: string | null) =>
   useStore.setState((s) => ({ open: { ...s.open, [kind]: id } }));
-export const openRun = (runId: string) =>
-  useStore.getState().go('runs', () => useStore.setState({ selectedRun: runId }));
+/** `failed` goes straight to the steps that failed. */
+export const openRun = (runId: string, runView: State['runView'] = null) =>
+  useStore.getState().go('runs', () => useStore.setState({ selectedRun: runId, runView }));
 
 let toastId = 0;
 export function toast(kind: Toast['kind'], text: string) {

@@ -24,7 +24,7 @@
 | `pipeline.start` · `stop` · `fault`                                    | 스트림. `sinceTs`를 주면 그 시각부터 다시 처리, `drain`은 남은 것을 모두 처리하고 멈춤     |
 | `dlq.list` · `retry` · `remove`                                        | 처리하지 못한 이벤트                                                                       |
 | `line.start` · `stop`, `load.start` · `stop`                           | 가상 라인, 부하 시험                                                                       |
-| `monitor.now`, `monitor.history`                                       | 현재 상태, 지난 측정값                                                                     |
+| `monitor.now`, `monitor.history`, `monitor.errors`                     | 현재 상태, 지난 측정값, 기간 안의 에러를 대상별·내용별로 모은 것                           |
 | `trace.query` · `flows` · `live`                                       | 메시지 조회, Correlation별 흐름, 수동으로 켠 가상 시스템의 최근 메시지                     |
 | `report.export`                                                        | 저장 대화상자 뒤 HTML·Excel. 경로는 Main만 안다                                            |
 | `plugin.list` · `install` · `enable` · `remove`                        | `install`은 Main이 폴더 대화상자와 확인을 띄운다. 화면이 경로를 줄 수 없다                 |

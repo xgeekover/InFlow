@@ -60,6 +60,7 @@ export class Monitor {
       lines: sources.lines(),
       loads: sources.loads(),
       endpoints: sources.endpoints(),
+      errors: this.ctx.errors.lately,
     };
   }
 
@@ -70,6 +71,7 @@ export class Monitor {
 
   private tick() {
     this.sources.tick();
+    this.ctx.errors.tick();
     this.busy = performance.eventLoopUtilization(this.elu).utilization;
     this.elu = performance.eventLoopUtilization();
     const w = this.sources.workflows();

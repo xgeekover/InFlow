@@ -399,6 +399,10 @@ export class WorkflowRuntime {
       pool: ctx.pool,
       storage: ctx.storage,
       progress: (e) => ctx.emit('run.progress', e),
+      failed: (text, where, handled) => {
+        const { id, name } = version.workflow;
+        ctx.errors.add({ kind: 'workflow', id, name, runId }, text, { where, handled });
+      },
     });
     entry.session = session;
     const { alone } = entry;

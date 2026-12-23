@@ -73,6 +73,8 @@ export class ScenarioRuns {
       pool: ctx.pool,
       storage: ctx.storage,
       progress: (e) => ctx.emit('run.progress', e),
+      failed: (text, where, handled) =>
+        ctx.errors.add({ kind: 'scenario', id: scenarioId, name: scenario.name, runId }, text, { where, handled }),
     });
     const snapshot: RunSnapshot = { subject: scenario, environment, defs };
     await ctx.storage.createRun(

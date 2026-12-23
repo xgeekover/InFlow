@@ -41,13 +41,22 @@ export class DataRun {
   readonly masker: Masker;
   private readonly ctx: HostContext;
   private readonly kind: RunKind;
+  private readonly subject: { id: string; name: string };
   private readonly leases: Lease[] = [];
   private traces: TraceMessage[] = [];
   private flushing: NodeJS.Timeout | null = null;
   private writing: Promise<void> = Promise.resolve();
   messages = 0;
 
-  private constructor(ctx: HostContext, kind: RunKind, environment: Environment, defs: Definitions, origin: string) {
+  private constructor(
+    ctx: HostContext,
+    kind: RunKind,
+    subject: { id: string; name: string },
+    environment: Environment,
+    defs: Definitions,
+    origin: string,
+  ) {
+    this.subject = subject;
     this.origin = origin;
     this.ctx = ctx;
     this.kind = kind;
@@ -69,6 +78,7 @@ export class DataRun {
     const run = new DataRun(
       ctx,
       kind,
+      subject,
       environment,
       {
         ...all,
@@ -131,6 +141,12 @@ export class DataRun {
       this.defs,
       this.environment.variables,
     );
+  }
+
+  /** For the overview of errors. `where` is the step of a stream. */
+  failed(text: string, where = '', count = 1) {
+    const { id, name } = this.subject;
+    this.ctx.errors.add({ kind: this.kind, id, name, runId: this.runId }, this.masker.text(text), { where, count });
   }
 
   record(messages: TraceMessage[]) {

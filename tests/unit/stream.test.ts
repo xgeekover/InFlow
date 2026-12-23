@@ -223,7 +223,7 @@ describe('event stream', () => {
       if (down) throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
       return undefined;
     };
-    const { runtime } = stream(adapter, { graph: simple({ retry: { attempts: 1, delayMs: 1, backoff: 1 } }) });
+    const { runtime, errors } = stream(adapter, { graph: simple({ retry: { attempts: 1, delayMs: 1, backoff: 1 } }) });
     await runtime.start();
     world.open = () => {
       if (down) throw new Error('connect ECONNREFUSED');
@@ -234,6 +234,8 @@ describe('event stream', () => {
     await runtime.stop('drain', 10_000);
     expect(ids(world.delivered)).toEqual(range(1000));
     expect(runtime.now().counters.reconnects).toBeGreaterThan(0);
+    // One outage is one error, however often it was tried.
+    expect(errors).toEqual([{ nodeId: 'out', text: 'connect ECONNREFUSED', count: 1 }]);
   });
 
   it('isolates a bad event, buries it and tries it again on request', async () => {
@@ -245,7 +247,7 @@ describe('event stream', () => {
       if (strict && ops.some((o) => (o.payload as { id: number }).id === 137)) throw new Error('value too long');
       return undefined;
     };
-    const { runtime } = stream(adapter, { graph: simple({ retry: { attempts: 2, delayMs: 1, backoff: 1 } }) });
+    const { runtime, errors } = stream(adapter, { graph: simple({ retry: { attempts: 2, delayMs: 1, backoff: 1 } }) });
     await runtime.start();
     await until(() => world.committed.get('0') === 300);
     expect(ids(world.delivered)).toEqual(range(300).filter((i) => i !== 137));
@@ -261,6 +263,10 @@ describe('event stream', () => {
     await until(() => world.delivered.length === 300);
     await until(() => store.dead(10, 0, '').total === 0);
     await runtime.stop('stop', 1000);
+    expect(errors.map((e) => [e.nodeId, e.text])).toEqual([
+      ['out', 'value too long'],
+      ['out', 'value too long'],
+    ]);
   });
 
   it('stops at the bad event when it must not be skipped, and keeps the position before it', async () => {

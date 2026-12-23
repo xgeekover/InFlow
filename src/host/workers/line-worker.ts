@@ -1,5 +1,6 @@
 import { globMatch } from '../../core/glob.ts';
 import { getPath } from '../../core/path.ts';
+import { Tally } from '../../core/tally.ts';
 import { renderPayload, renderRecord, renderText, toText } from '../../core/template.ts';
 import type { Line, StationEvent } from '../../shared/model.ts';
 import { LineCore, type LineEvent } from '../../sim/line.ts';
@@ -36,6 +37,7 @@ serveJob<LineJob>(({ line, env }, port) => {
   const queues = new Map<string, BoundedQueue<LineSend>>();
   let full: Promise<void>[] = [];
   const figures = { sent: 0, failed: 0, late: 0, lastError: '' };
+  const errors = new Tally();
   const started = new Date();
   /** Messages that are not finished: those in a queue and the one of each queue that is on its way. */
   let open = 0;
@@ -63,6 +65,7 @@ serveJob<LineJob>(({ line, env }, port) => {
       } catch (e) {
         figures.failed++;
         figures.lastError = (e as Error).message;
+        errors.add(figures.lastError);
       }
       open--;
     }
@@ -125,7 +128,11 @@ serveJob<LineJob>(({ line, env }, port) => {
   let reporting: NodeJS.Timeout | null = null;
   let origin = 0;
   let stopped = false;
-  const report = () => port.report('stats', { ...core.snapshot(), ...figures, waiting: open });
+  const report = () => {
+    port.report('stats', { ...core.snapshot(), ...figures, waiting: open });
+    const failed = errors.take();
+    if (failed.length > 0) port.report('errors', failed);
+  };
   const settle = async (ms: number) => {
     for (const end = Date.now() + ms; open > 0 && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10));
   };
@@ -169,6 +176,7 @@ serveJob<LineJob>(({ line, env }, port) => {
       if (open > 0) {
         figures.failed += open;
         figures.lastError = 'The line was stopped before it was sent';
+        errors.add(figures.lastError, '', open);
       }
       for (const q of queues.values()) q.close();
       report();

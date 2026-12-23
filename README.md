@@ -10,7 +10,7 @@
 | 가상 라인               | 설비, Robot, Conveyor, 검사, Buffer 수십 대가 함께 움직이며 신호를 낸다                                                       |
 | 부하 시험               | 단계별 속도로 채널이나 업무 흐름에 부하를 주고 유실, 중복, P95/P99를 잰다                                                     |
 | Trace · Fault Injection | Correlation ID로 전체 흐름을 잇고, 지연·단절·유실·중복·손상·오류를 넣는다                                                     |
-| 현황 · 보고서           | EPS, Queue Depth, Lag, CPU, Memory, Worker를 실시간으로 보고 HTML·Excel로 남긴다                                              |
+| 현황 · 보고서           | EPS, Queue Depth, Lag, CPU, Memory, Worker와 실행 중인 모든 것의 에러를 실시간으로 보고 HTML·Excel로 남긴다                   |
 | Plugin · AI             | 폴더 하나로 프로토콜을 더한다. AI Assistant는 선택이고 꺼도 나머지가 모두 동작한다                                            |
 
 **Protocol**: REST, TCP, WebSocket, MQTT, OPC UA, Kafka, PostgreSQL, MariaDB/MySQL, SQL Server, Oracle

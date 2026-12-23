@@ -256,6 +256,9 @@ describe('inloop', () => {
     });
     const r = await w.execute('sc', 'real');
     expect(r.status).toBe('failed');
+    const errors = JSON.stringify((await w.invoke('monitor.errors', { minutes: 10 })).groups);
+    expect(errors).toContain('expected eq nothing, got Bearer ***');
+    expect(errors).not.toContain(password);
     const report = join(w.dir, 'report.html');
     await w.plane.exportReport(r.runId, 'html', 'en', report);
     for (const file of readdirSync(w.dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile())) {

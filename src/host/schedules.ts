@@ -86,7 +86,7 @@ export class Schedules {
         this.activate(key, workflow.id, schedule, first);
       } catch (e) {
         // One wrong expression must not keep the others from running.
-        this.ctx.emit('workflow.schedule', { workflowId: workflow.id, error: (e as Error).message });
+        this.problem(workflow.id, e as Error);
       }
     }
   }
@@ -114,8 +114,17 @@ export class Schedules {
   private fire(key: string, workflowId: string, schedule: Schedule) {
     this.note(key);
     this.runtime.start({ workflowId, input: { ...schedule.input }, origin: 'schedule' }).catch((e) => {
-      this.ctx.emit('workflow.schedule', { workflowId, error: (e as Error).message });
+      this.problem(workflowId, e as Error);
     });
+  }
+  /** Nobody waits for the answer, so this is the only place where it shows. */
+  private problem(workflowId: string, { message }: Error) {
+    const { ctx } = this;
+    ctx.emit('workflow.schedule', { workflowId, error: message });
+    void ctx.find('workflows', workflowId).then(
+      ({ id, name }) => ctx.errors.add({ kind: 'workflow', id, name, runId: '' }, message),
+      () => {},
+    );
   }
   private note(key: string) {
     this.last[key] = Date.now();

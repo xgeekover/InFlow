@@ -67,6 +67,17 @@ function jsonOf(value: unknown): string {
   }
 }
 
+export interface RunCount {
+  kind: RunKind;
+  id: string;
+  name: string;
+  startedAt: number;
+  running: number;
+  waiting: number;
+  passed: number;
+  failed: number;
+}
+
 export class Storage {
   private readonly db: DatabaseSync;
   private readonly orm: Orm;
@@ -317,6 +328,19 @@ export class Storage {
       .offset(q.offset)) as RunRecord[];
     const [total] = await this.orm.select({ n: count() }).from(t.runs).where(where);
     return { total: total!.n, items };
+  }
+  /** How the runs of a period went, by what they carried out. Those that are going on count in any case. */
+  runCounts(since: number): RunCount[] {
+    return this.db
+      .prepare(
+        // The name comes from the newest run: with MAX, SQLite takes the other columns from that row.
+        `SELECT kind, scenario_id AS id, scenario_name AS name, MAX(started_at) AS startedAt,
+                SUM(status = 'running') AS running, SUM(status = 'queued') AS waiting,
+                SUM(status = 'passed') AS passed, SUM(status IN ('failed', 'aborted')) AS failed
+         FROM runs WHERE started_at >= ? OR status IN ('running', 'queued')
+         GROUP BY kind, scenario_id`,
+      )
+      .all(since) as never;
   }
   async run(id: string): Promise<{ run: RunRecord; snapshot: unknown }> {
     const [row] = await this.orm.select().from(t.runs).where(eq(t.runs.id, id));

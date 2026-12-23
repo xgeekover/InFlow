@@ -1,4 +1,5 @@
 import type { HistogramData } from '../core/histogram.ts';
+import type { ErrorCount } from '../core/tally.ts';
 import type { EndpointSpec } from '../engine/endpoint-runtime.ts';
 import type { WorkflowRequest } from '../engine/services.ts';
 import type { FaultSpec, Pipeline, TraceMessage } from '../shared/model.ts';
@@ -85,6 +86,8 @@ export interface StreamStats {
 export interface StreamLink {
   stats(stats: StreamStats): void;
   trace(messages: TraceMessage[]): void;
+  /** What went wrong since the last time. */
+  errors(errors: ErrorCount[]): void;
   /** Resolves when the runs are accepted and on disk. */
   startWorkflows(requests: Omit<WorkflowRequest, 'wait'>[], signal: AbortSignal): Promise<void>;
 }

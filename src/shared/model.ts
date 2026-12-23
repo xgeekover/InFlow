@@ -737,6 +737,8 @@ export interface StepResult {
   message: string;
   assertions: AssertionResult[];
   data?: unknown;
+  /** It failed, and the flow goes on along the path that was drawn for that. */
+  handled?: boolean;
 }
 
 export interface TraceMessage {

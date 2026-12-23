@@ -1,4 +1,5 @@
 import { Histogram, type HistogramData } from '../core/histogram.ts';
+import type { ErrorCount } from '../core/tally.ts';
 import type { WorkflowOutcome } from '../engine/services.ts';
 import { type Arrived, FarEnd, judge, type LoadCounters, type LoadFigures } from '../load/generator.ts';
 import type { LoadStatus } from '../shared/ipc.ts';
@@ -145,6 +146,7 @@ export class Loads {
       this.active.delete(test.id);
       await this.data.stop(idOf(test.id), null, 1000).catch(() => {});
       const cancelled = active.error === 'cancelled';
+      if (!cancelled) run.failed((e as Error).message);
       await run.close(cancelled ? 'cancelled' : 'failed', cancelled ? '' : (e as Error).message, {});
       // Somebody may have asked to stop it meanwhile and wait for that.
       settle(this.figures(active));
@@ -165,6 +167,7 @@ export class Loads {
       const figures = this.figures(active);
       const broken = active.error ? [active.error] : judge(figures, test);
       this.active.delete(test.id);
+      if (active.error !== 'cancelled') for (const text of broken) run.failed(text);
       await run.close(
         broken.length > 0 ? (active.error === 'cancelled' ? 'cancelled' : 'failed') : 'passed',
         broken.join('; '),
@@ -197,7 +200,8 @@ export class Loads {
       active.recent.add(s.latency);
       active.behindMs = Math.max(active.behindMs, s.behindMs);
       active.peakInFlight = Math.max(active.peakInFlight, this.sum(active, 'peakInFlight'));
-    } else if (name === 'arrived') this.arrived(active, data as Arrived);
+    } else if (name === 'errors') for (const e of data as ErrorCount[]) active.run.failed(e.text, '', e.count);
+    else if (name === 'arrived') this.arrived(active, data as Arrived);
     else if (name === 'sent' && --active.left === 0) active.finish();
   }
   private arrived(active: Active, a: Arrived) {

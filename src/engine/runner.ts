@@ -354,6 +354,7 @@ export class ScenarioRunner {
       (broken.length > 0
         ? broken.map((a) => `${a.name}: expected ${a.expected}, got ${a.actual}`).join('; ')
         : undefined);
+    const handled = error !== undefined && this.index.next(node.id, 'error').length > 0;
     this.apply(branch, outcome);
     this.deps.onStep({
       ...base,
@@ -363,6 +364,7 @@ export class ScenarioRunner {
       message: error ?? outcome.message ?? '',
       assertions,
       ...(outcome.data === undefined ? {} : { data: outcome.data }),
+      ...(handled ? { handled } : {}),
     });
     const record: StepRecord = {
       ...('last' in outcome ? { last: outcome.last } : {}),
@@ -371,7 +373,6 @@ export class ScenarioRunner {
     };
     let via: 'out' | 'error' = 'out';
     if (error !== undefined) {
-      const handled = this.index.next(node.id, 'error').length > 0;
       if (handled) {
         via = 'error';
         record.vars = { ...record.vars, error: { message: error, step: node.label || node.kind } };

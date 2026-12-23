@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { channelsOf, validatePipeline } from '../core/graph.ts';
 import { Histogram } from '../core/histogram.ts';
+import type { ErrorCount } from '../core/tally.ts';
 import type { PipelineRequest } from '../engine/services.ts';
 import type { DeadLetterRow, StreamStatus } from '../shared/ipc.ts';
 import type { FaultSpec, LatencySummary, Pipeline, TraceMessage } from '../shared/model.ts';
@@ -197,6 +198,7 @@ export class Streams {
       });
     } catch (e) {
       this.active.delete(pipeline.id);
+      run.failed((e as Error).message);
       await run.close('failed', (e as Error).message, {});
       throw e instanceof AppError ? e : new AppError('startFailed', (e as Error).message);
     }
@@ -238,10 +240,14 @@ export class Streams {
     if (!active) return;
     if (name === 'stats') this.take(active, data as StreamStats);
     else if (name === 'trace') active.run.record(data as TraceMessage[]);
-    else if (name === 'failed' && !active.ending) {
+    else if (name === 'errors') {
+      const steps = new Map(active.pipeline.graph.nodes.map((n) => [n.id, n.label || n.kind]));
+      for (const e of data as ErrorCount[]) active.run.failed(e.text, steps.get(e.nodeId) ?? '', e.count);
+    } else if (name === 'failed' && !active.ending) {
       active.ending = true;
       active.state = 'failed';
       active.reason = data as string;
+      active.run.failed(active.reason);
       this.unwant(pipelineId);
       // The rest is finished as far as possible, and the position stays before the event that failed.
       void this.data
@@ -269,11 +275,13 @@ export class Streams {
     active.restarts = restarts;
     active.state = state === 'restarting' ? 'restarting' : 'running';
     active.reason = reason;
-    if (state === 'restarting')
+    if (state === 'restarting') {
+      active.run.failed(reason);
       for (const w of active.workers.values()) {
         active.before = sum(active.before, w.counters);
         active.workers.set(w.worker, { ...w, counters: NO_COUNTS, inFlight: 0, queues: {} });
       }
+    }
   }
   async ask(pipelineId: string, method: string, params: unknown, signal: AbortSignal): Promise<unknown> {
     if (method !== 'startWorkflows') throw new Error(`Unknown request: ${method}`);

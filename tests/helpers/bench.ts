@@ -87,6 +87,7 @@ export async function bench(options: BenchOptions, scenario: Scenario, onSession
     pool,
     storage,
     progress: () => {},
+    failed: () => {},
   });
   onSession?.(session);
   const result = await session.run();

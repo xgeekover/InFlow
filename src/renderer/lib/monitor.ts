@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import type { MetricPoint } from '../../shared/ipc.ts';
+import type { ErrorOverview, MetricPoint } from '../../shared/ipc.ts';
 import { call } from './api.ts';
 
 const NONE: MetricPoint[] = [];
@@ -14,6 +14,16 @@ export function useHistory(subject: string, minutes: number, live = true): Metri
       gcTime: 0,
     }).data ?? NONE
   );
+}
+/** Errors of everything, up to now. */
+export function useErrors(minutes: number): ErrorOverview | undefined {
+  return useQuery({
+    queryKey: ['errors', minutes],
+    queryFn: () => call('monitor.errors', { minutes }),
+    refetchInterval: minutes > 60 ? 10_000 : 2000,
+    placeholderData: keepPreviousData,
+    gcTime: 0,
+  }).data;
 }
 /** Fixed period, for something that has ended. */
 export function usePastHistory(subject: string, from: number, until: number | null): MetricPoint[] {
