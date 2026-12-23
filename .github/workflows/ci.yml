@@ -3,6 +3,8 @@ on:
   pull_request:
   push:
     branches: [main]
+    # A tag like v2.2.1 also makes the release, from the packages that were checked in the same run.
+    tags: ["v*"]
 permissions:
   contents: read
 concurrency:
@@ -75,3 +77,20 @@ jobs:
             dist/*.AppImage
             dist/*.deb
           retention-days: 7
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [integration, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: test "$TAG" = "v$(node -p 'require("./package.json").version')"
+      - uses: actions/download-artifact@v7
+        with: { pattern: inflow-*, path: files, merge-multiple: true }
+      - run: cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - run: gh release create "$TAG" files/* --verify-tag --title "InFlow ${TAG#v}" --notes-file "docs/releases/${TAG#v}.md"
