@@ -12,7 +12,7 @@ import { installSample, run } from './app.ts';
 test('the packaged app opens its window and runs the sample', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'wb-packaged-'));
   const port = 9333;
-  const args = [`--data-dir=${dir}`, `--remote-debugging-port=${port}`];
+  const args = ['--lang=ko', `--data-dir=${dir}`, `--remote-debugging-port=${port}`];
   if (process.platform === 'linux') args.push('--no-sandbox');
   const child: ChildProcess = spawn(process.env.FC_EXECUTABLE!, args, { stdio: 'ignore' });
   try {
