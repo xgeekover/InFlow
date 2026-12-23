@@ -167,7 +167,12 @@ export class Loads {
       const figures = this.figures(active);
       const broken = active.error ? [active.error] : judge(figures, test);
       this.active.delete(test.id);
-      if (active.error !== 'cancelled') for (const text of broken) run.failed(text);
+      if (active.error !== 'cancelled')
+        // Messages that failed are counted one by one, so too many of them is no further error.
+        for (const text of active.error
+          ? broken
+          : judge(figures, { ...test, limits: { ...test.limits, maxErrorRate: 1 } }))
+          run.failed(text);
       await run.close(
         broken.length > 0 ? (active.error === 'cancelled' ? 'cancelled' : 'failed') : 'passed',
         broken.join('; '),
@@ -282,7 +287,7 @@ export class Loads {
         errors: [...errors]
           .sort((x, y) => y[1] - x[1])
           .slice(0, 5)
-          .map(([text, count]) => ({ text: a.run.masker.text(text), count })),
+          .map(([text, count]) => ({ text: a.run.masker.text(text).slice(0, 200), count })),
       };
     });
   }

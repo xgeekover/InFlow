@@ -44,7 +44,8 @@ function sender(part: Extract<LoadPart, { role: 'send' }>, port: Port) {
 
   const failed = (e: unknown, n: number) => {
     counters.failed += n;
-    const text = ((e as Error)?.message || String(e)).slice(0, 200);
+    // Cut only where passwords are hidden first, except for what is too long in any case.
+    const text = ((e as Error)?.message || String(e)).slice(0, 2000);
     if (errors.has(text) || errors.size < 20) errors.set(text, (errors.get(text) ?? 0) + n);
     // A lost connection counts as no message, but it is one error.
     fresh.add(text, '', Math.max(1, n));

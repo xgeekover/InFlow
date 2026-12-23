@@ -48,6 +48,8 @@ export interface RunSessionDeps {
   progress(event: Events['run.progress']): void;
   /** Every error, with passwords left out. `where` is the step, empty when it was the run as a whole. */
   failed(text: string, where: string, handled: boolean): void;
+  /** The run is over, and does not go on later. */
+  ended(status: RunStatus): void;
 }
 
 /** Everything a flow needs to know about its definitions, gathered once. */
@@ -222,12 +224,14 @@ export class RunSession {
     }
     error = clip(this.masker.text(error), 2000);
     this.summary.firstError ||= error;
-    // What a step has reported already is not a second error.
-    if (status === 'failed' && (thrown || this.writeError || this.summary.steps.failed === 0))
-      this.deps.failed(error, '', false);
+    // A flow that came to its end as failed has a step that failed, and that one is counted already.
+    if (status === 'failed' && (thrown || this.writeError)) this.deps.failed(error, '', false);
     this.summary.latency = summarizeLatency(this.latencies);
     // A workflow that lost its Worker is not over: it continues on another one.
-    if (!this.keepsOpen?.(this)) await this.deps.storage.finishRun(this.runId, status, Date.now(), this.summary);
+    if (!this.keepsOpen?.(this)) {
+      this.deps.ended(status);
+      await this.deps.storage.finishRun(this.runId, status, Date.now(), this.summary);
+    }
     return { status, error };
   }
   /** Asked at the end whether the run will go on later, in which case its record stays open. */

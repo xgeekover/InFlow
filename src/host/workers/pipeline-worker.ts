@@ -10,7 +10,7 @@ serveJob<PipelineJob>((job, port) => {
     {
       stats: (s) => port.report('stats', s),
       trace: (messages) => port.report('trace', messages),
-      errors: (errors) => port.report('errors', errors),
+      errors: (errors) => port.report('errors', { worker: job.worker, errors }),
       startWorkflows: (requests, signal) => port.ask('startWorkflows', requests, signal),
     },
     loadFor,

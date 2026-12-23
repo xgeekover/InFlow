@@ -176,7 +176,6 @@ serveJob<LineJob>(({ line, env }, port) => {
       if (open > 0) {
         figures.failed += open;
         figures.lastError = 'The line was stopped before it was sent';
-        errors.add(figures.lastError, '', open);
       }
       for (const q of queues.values()) q.close();
       report();

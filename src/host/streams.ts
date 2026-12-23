@@ -31,7 +31,11 @@ interface Active {
   last: { at: number; delivered: number; read: number };
   peak: number;
   ending: boolean;
+  /** Steps whose other side is or was away: for which Workers, and when that was last so. */
+  away: Map<string, { workers: Set<number>; ts: number }>;
 }
+/** The same outage ends and begins at slightly different times for each Worker. */
+const SAME_OUTAGE_MS = 5000;
 
 const idOf = (pipelineId: string) => `pipeline:${pipelineId}`;
 const RETRY_MS = 5000;
@@ -168,6 +172,7 @@ export class Streams {
       last: { at: Date.now(), delivered: 0, read: 0 },
       peak: 0,
       ending: false,
+      away: new Map(),
     };
     this.active.set(pipeline.id, active);
     try {
@@ -241,8 +246,11 @@ export class Streams {
     if (name === 'stats') this.take(active, data as StreamStats);
     else if (name === 'trace') active.run.record(data as TraceMessage[]);
     else if (name === 'errors') {
+      const { worker, errors } = data as { worker: number; errors: ErrorCount[] };
       const steps = new Map(active.pipeline.graph.nodes.map((n) => [n.id, n.label || n.kind]));
-      for (const e of data as ErrorCount[]) active.run.failed(e.text, steps.get(e.nodeId) ?? '', e.count);
+      for (const e of errors)
+        if (!e.outage || this.begins(active, e.nodeId, worker))
+          active.run.failed(e.text, steps.get(e.nodeId) ?? '', e.count);
     } else if (name === 'failed' && !active.ending) {
       active.ending = true;
       active.state = 'failed';
@@ -256,7 +264,17 @@ export class Streams {
         .then(() => this.end(pipelineId, active, 'failed', data as string));
     }
   }
+  /** Whether this is a new outage, and not one that another Worker has told of. */
+  private begins(active: Active, step: string, worker: number): boolean {
+    const known = active.away.get(step);
+    const ts = Date.now();
+    active.away.set(step, { workers: new Set(known?.workers).add(worker), ts });
+    return !known || (known.workers.size === 0 && ts - known.ts > SAME_OUTAGE_MS);
+  }
   private take(active: Active, s: StreamStats) {
+    for (const [step, a] of active.away)
+      if (s.away.includes(step)) a.workers.add(s.worker);
+      else if (a.workers.delete(s.worker)) a.ts = Date.now();
     const known = active.workers.get(s.worker);
     // Counting begins at zero again after a crash.
     if (known && s.counters.read < known.counters.read) active.before = sum(active.before, known.counters);
@@ -276,7 +294,9 @@ export class Streams {
     active.state = state === 'restarting' ? 'restarting' : 'running';
     active.reason = reason;
     if (state === 'restarting') {
-      active.run.failed(reason);
+      // All Workers of a process end together.
+      if (this.begins(active, '', 0)) active.run.failed(reason);
+      active.away.get('')!.workers.clear();
       for (const w of active.workers.values()) {
         active.before = sum(active.before, w.counters);
         active.workers.set(w.worker, { ...w, counters: NO_COUNTS, inFlight: 0, queues: {} });

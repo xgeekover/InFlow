@@ -692,7 +692,7 @@ const ko = {
     noErrors: '이 기간에 난 에러가 없습니다.',
     onlyLatest: (shown: number, all: number) =>
       `서로 다른 에러 ${all.toLocaleString()}가지 중 최근 ${shown.toLocaleString()}가지입니다.`,
-    inRuns: (n: number) => `실행 ${n.toLocaleString()}번`,
+    otherErrors: '그 밖의 여러 에러',
     curves: '시간에 따른 변화',
     idle: '실행 중인 것이 없습니다. 업무 흐름이나 스트림을 시작하면 여기에 나타납니다.',
     workflows: '업무 흐름',

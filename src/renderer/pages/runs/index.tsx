@@ -122,7 +122,7 @@ function RunDetail({ runId, onFollow }: { runId: string; onFollow: (correlationI
   useEffect(() => useStore.setState({ runView: null }), []);
   const [removing, setRemoving] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const { data } = useQuery({ queryKey: ['runs', 'one', runId], queryFn: () => call('run.get', { runId }) });
+  const { data, error } = useQuery({ queryKey: ['runs', 'one', runId], queryFn: () => call('run.get', { runId }) });
   const retry = useMutation({
     mutationFn: () => call('workflow.retry', { runId }),
     onError: (e) => toast('bad', errorText(e)),
@@ -135,7 +135,8 @@ function RunDetail({ runId, onFollow }: { runId: string; onFollow: (correlationI
     mutationFn: () => call('ai.analyzeRun', { runId, language: lang }),
     onError: (e) => toast('bad', errorText(e)),
   });
-  if (!data) return <Empty>{t.common.loading}</Empty>;
+  // Runs are kept for a limited time, and errors that lead here for longer.
+  if (!data) return <Empty>{error ? errorText(error) : t.common.loading}</Empty>;
   const { run, snapshot } = data;
   const live = run.status === 'running' || run.status === 'queued';
   const hasSteps = run.kind === 'scenario' || run.kind === 'workflow';

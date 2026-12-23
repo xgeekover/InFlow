@@ -402,10 +402,10 @@ export interface ErrorSubject {
   errors: number;
   /** Those of them for which the flow has a path of its own. */
   handled: number;
+  /** Different errors. */
+  groups: number;
   lastText: string;
   lastTs: number;
-  /** The run of the last error. */
-  runId: string;
   /** Errors in each part of the period. */
   series: number[];
 }
@@ -417,12 +417,13 @@ export interface ErrorGroup {
   name: string;
   /** Name of the step. */
   where: string;
+  /** Empty for those that were too many different ones to keep apart. */
   text: string;
   count: number;
   handled: number;
-  runs: number;
   firstTs: number;
   lastTs: number;
+  /** The last run that had it. */
   runId: string;
 }
 export interface ErrorOverview {
@@ -430,7 +431,7 @@ export interface ErrorOverview {
   from: number;
   width: number;
   subjects: ErrorSubject[];
-  /** The latest first, and not more than fit on a page. */
+  /** The latest first, not more than fit on a page, with some of each subject. */
   groups: ErrorGroup[];
   groupCount: number;
 }

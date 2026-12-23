@@ -63,6 +63,7 @@ export class ScenarioRuns {
     if (this.waiting.length >= MAX_WAITING) throw new AppError('busy', 'Too many runs are waiting already');
 
     const runId = randomUUID();
+    const subject = { kind: 'scenario', id: scenarioId, name: scenario.name } as const;
     const session = new RunSession({
       runId,
       kind: 'scenario',
@@ -73,8 +74,8 @@ export class ScenarioRuns {
       pool: ctx.pool,
       storage: ctx.storage,
       progress: (e) => ctx.emit('run.progress', e),
-      failed: (text, where, handled) =>
-        ctx.errors.add({ kind: 'scenario', id: scenarioId, name: scenario.name, runId }, text, { where, handled }),
+      failed: (text, where, handled) => ctx.errors.add({ ...subject, runId }, text, { where, handled }),
+      ended: (status) => ctx.errors.ended(subject, status),
     });
     const snapshot: RunSnapshot = { subject: scenario, environment, defs };
     await ctx.storage.createRun(

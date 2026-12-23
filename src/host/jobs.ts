@@ -56,7 +56,7 @@ export class DataRun {
     defs: Definitions,
     origin: string,
   ) {
-    this.subject = subject;
+    this.subject = { id: subject.id, name: subject.name };
     this.origin = origin;
     this.ctx = ctx;
     this.kind = kind;
@@ -178,6 +178,7 @@ export class DataRun {
     this.flush();
     await this.writing;
     const text = this.masker.text(error).slice(0, 2000);
+    this.ctx.errors.ended({ kind: this.kind, ...this.subject }, status);
     await this.ctx.storage.finishRun(this.runId, status, Date.now(), {
       steps: { total: 0, passed: 0, failed: 0, skipped: 0 },
       assertions: { total: 0, failed: 0 },

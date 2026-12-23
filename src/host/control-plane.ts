@@ -214,7 +214,10 @@ export class ControlPlane {
     await this.ctx.loadSettings();
     if (this.deps.firstLanguage) await this.ctx.saveSettings({ language: this.deps.firstLanguage });
     await this.plugins.start();
-    await storage.abortStaleRuns();
+    for (const { id: runId, kind, scenarioId: id, scenarioName: name } of await storage.abortStaleRuns()) {
+      this.ctx.errors.add({ kind, id, name, runId }, 'The app ended while this was running');
+      this.ctx.errors.ended({ kind, id, name }, 'aborted');
+    }
     const cipher = await openStateCipher(dataDir, {
       load: async () => {
         const [stored] = await storage.secretsOf([STATE_KEY]);

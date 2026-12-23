@@ -46,6 +46,7 @@ export function ErrorsView({ data }: { data: ErrorOverview }) {
     subjects.reduce((n, s) => n + s[of], 0);
   const one = subjects.find((s) => keyOf(s) === picked) ?? null;
   const groups = one ? data.groups.filter((g) => keyOf(g) === picked) : data.groups;
+  const different = one ? one.groups : data.groupCount;
   const series = one ? one.series : data.subjects.reduce(addUp, new Array<number>(60).fill(0));
   const affected = subjects.filter((s) => s.errors > 0).length;
   return (
@@ -100,8 +101,8 @@ export function ErrorsView({ data }: { data: ErrorOverview }) {
         ) : (
           <Groups items={groups} />
         )}
-        {!one && data.groupCount > data.groups.length && (
-          <p className="text-muted-foreground text-xs">{m.onlyLatest(data.groups.length, data.groupCount)}</p>
+        {different > groups.length && (
+          <p className="text-muted-foreground text-xs">{m.onlyLatest(groups.length, different)}</p>
         )}
       </Section>
     </>
@@ -240,7 +241,7 @@ function Subjects({
                 {s.errors > 0 && (
                   <div className="grid max-w-[28rem] min-w-48">
                     <span className="truncate font-mono text-xs" title={s.lastText}>
-                      {s.lastText}
+                      {s.lastText || m.otherErrors}
                     </span>
                     <span className="text-muted-foreground text-xs">{when(s.lastTs)}</span>
                   </div>
@@ -266,13 +267,12 @@ function Groups({ items }: { items: ErrorGroup[] }) {
             {g.count.toLocaleString()}
           </Badge>
           <div className="grid min-w-0 flex-1 gap-0.5">
-            <p className="line-clamp-3 break-words font-mono text-xs">{g.text}</p>
+            <p className="line-clamp-3 break-words font-mono text-xs">{g.text || m.otherErrors}</p>
             <p className="text-muted-foreground text-xs">
               {[
                 g.name,
                 t.runs.kinds[g.kind],
                 g.where,
-                g.runs > 1 && m.inRuns(g.runs),
                 g.count > 1 ? `${when(g.firstTs)} ~ ${when(g.lastTs)}` : when(g.lastTs),
                 g.handled > 0 && (g.handled === g.count ? m.handledAll : `${m.handled} ${g.handled.toLocaleString()}`),
               ]

@@ -693,7 +693,7 @@ const en: Locale = {
     noErrors: 'There were no errors in this period.',
     onlyLatest: (shown: number, all: number) =>
       `The latest ${shown.toLocaleString()} of ${all.toLocaleString()} different errors.`,
-    inRuns: (n: number) => `${n.toLocaleString()} runs`,
+    otherErrors: 'Various other errors',
     curves: 'Over time',
     idle: 'Nothing is running. Workflows and streams show up here once they start.',
     workflows: 'Workflows',

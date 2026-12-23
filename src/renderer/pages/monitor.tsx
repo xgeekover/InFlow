@@ -23,9 +23,7 @@ export function MonitorPage() {
   const now = useStore((s) => s.monitor);
   const tab = useStore((s) => s.monitorTab);
   const [minutes, setMinutes] = useState(10);
-  const errors = useErrors(minutes);
   if (!now) return null;
-  const count = errors?.subjects.reduce((n, s) => n + s.errors, 0) ?? 0;
   return (
     <div className="flex h-full flex-col" data-testid="monitor">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4">
@@ -53,7 +51,7 @@ export function MonitorPage() {
             label: (
               <span className="flex items-center gap-1.5">
                 {m.errors}
-                {count > 0 && <Badge tone="bad">{count.toLocaleString()}</Badge>}
+                {now.errors > 0 && <Badge tone="bad">{now.errors.toLocaleString()}</Badge>}
               </span>
             ),
           },
@@ -63,11 +61,17 @@ export function MonitorPage() {
           <Performance now={now} minutes={minutes} />
         </TabPanel>
         <TabPanel value="errors" className="overflow-auto">
-          <PageBody>{errors && <ErrorsView data={errors} />}</PageBody>
+          <Errors minutes={minutes} />
         </TabPanel>
       </Tabs>
     </div>
   );
+}
+
+/** Asks only while it is on the screen. */
+function Errors({ minutes }: { minutes: number }) {
+  const data = useErrors(minutes);
+  return <PageBody>{data && <ErrorsView data={data} />}</PageBody>;
 }
 
 function Performance({ now, minutes }: { now: MonitorSnapshot; minutes: number }) {

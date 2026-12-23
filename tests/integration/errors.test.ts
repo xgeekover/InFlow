@@ -152,14 +152,14 @@ describe('the overview of errors', () => {
     await Promise.all([bad!.runId, good!.runId, load, line].map((id) => w.finished(id)));
     const o = await until((x) => of(x, 'bad')!.running === 0 && (of(x, 'stream')?.errors ?? 0) > 0);
     // Five times the same error of one step is one line, and the end of the run adds nothing to it.
-    expect(o.groups.filter((g) => g.id === 'bad')).toMatchObject([{ count: 5, runs: 1, handled: 0 }]);
+    expect(o.groups.filter((g) => g.id === 'bad')).toMatchObject([{ count: 5, runId: bad!.runId, handled: 0 }]);
     expect(of(o, 'bad')).toMatchObject({ errors: 5, failed: 1, passed: 0 });
     expect(of(o, 'good')).toMatchObject({ errors: 0, failed: 0, passed: 1 });
     expect(of(o, 'wf')).toMatchObject({ kind: 'workflow', errors: 1, handled: 1, passed: 1 });
     expect(of(o, 'broken')).toMatchObject({ errors: 1, handled: 0, failed: 1 });
     const { summary } = (await w.invoke('run.get', { runId: load })).run;
-    const failed = o.groups.filter((g) => g.id === 'load' && g.text.includes('503'));
-    expect(failed.reduce((n, g) => n + g.count, 0)).toBe(summary!.metrics!.failed);
+    // Too many failed messages end the test as failed, and that is no further error.
+    expect(of(o, 'load')).toMatchObject({ errors: summary!.metrics!.failed, failed: 1 });
     expect(of(o, 'line')).toMatchObject({ errors: 5, failed: 1 });
     expect(of(o, 'stream')!.lastText).toMatch(/ECONNREFUSED|connect/i);
     expect((await w.invoke('monitor.now', null)).errors).toBe(o.subjects.reduce((n, s) => n + s.errors, 0));
@@ -189,5 +189,63 @@ describe('the overview of errors', () => {
     await w.finished(stopped.runId);
     // Stopping something is no error.
     expect(of(await overview(), 'cancelled')?.errors ?? 0).toBe(0);
+  });
+
+  it('counts an outage of a stream with several Workers once', async () => {
+    await setup();
+    await w.save('systems', { id: 'far', name: 'far', role: 'X' });
+    await w.save('channels', {
+      id: 'far',
+      systemId: 'far',
+      name: 'far',
+      protocol: 'kafka',
+      realConfig: { brokers: `127.0.0.1:${freePort()}`, groupId: 'g' },
+    } as Partial<Channel>);
+    await w.save('environments', { id: 'mixed', name: 'Mixed', mode: 'hybrid', bindings: { far: 'real' } } as never);
+    await w.save(
+      'pipelines',
+      Pipeline.parse({
+        id: 'stream',
+        name: 'Cut off',
+        environmentId: 'mixed',
+        workers: 3,
+        graph: graph(
+          {
+            in: ['source', { channelId: 'far', address: 'a' }],
+            out: ['sink', { channelId: 'good', operation: 'request', params: { method: 'POST' }, address: '/x' }],
+          },
+          ['in>out'],
+        ),
+      }),
+    );
+    await w.invoke('pipeline.start', { pipelineId: 'stream' });
+    await until((o) => (of(o, 'stream')?.errors ?? 0) > 0);
+    // Long enough for the others to have told of it as well.
+    await new Promise((r) => setTimeout(r, 3000));
+    expect(of(await overview(), 'stream')).toMatchObject({ errors: 1, running: 1 });
+  });
+
+  it('does not count the failure of a step again when its workflow goes on after a restart', async () => {
+    await setup();
+    await w.save('workflows', {
+      id: 'wf',
+      name: 'Goes on',
+      graph: graph(
+        {
+          start: ['start'],
+          check: ['assert', { assertions: [{ left: 'input.n', op: 'eq', right: '1' }] }, { continueOnFail: true }],
+          wait: ['delay', { ms: 2500 }],
+          end: ['end'],
+        },
+        ['start>check', 'check>wait', 'wait>end'],
+      ),
+    } as never);
+    const { runId } = await w.invoke('workflow.start', { workflowId: 'wf' });
+    await until((o) => (of(o, 'wf')?.errors ?? 0) === 1);
+    const { dir } = w;
+    await w.stop();
+    w = await startControlPlane(dir);
+    await w.finished(runId);
+    expect(of(await overview(), 'wf')).toMatchObject({ errors: 1, failed: 1, running: 0 });
   });
 });

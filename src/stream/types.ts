@@ -69,6 +69,8 @@ export interface StreamStats {
   worker: number;
   state: StreamState;
   reason: string;
+  /** Steps whose other side is away. */
+  away: string[];
   counters: StreamCounters;
   /** Events waiting before each output, by step, with the deepest it has been. */
   queues: Record<string, { size: number; peak: number; limit: number }>;

@@ -108,6 +108,8 @@ export class PipelineRuntime {
   private state: StreamState = 'starting';
   private reason = '';
   private readonly troubles = new Map<string, string>();
+  /** Steps whose other side is away. Longer than a trouble, which ends when nobody waits any more. */
+  private readonly away = new Set<string>();
   private readonly errors = new Tally();
   private readonly controller = new AbortController();
   private reading = true;
@@ -183,7 +185,7 @@ export class PipelineRuntime {
         // The other side may come later. Going back in time is a request, so that has to work now.
         if (this.job.sinceTs !== null) throw e;
         input.broken = (e as Error).message;
-        this.troubles.set(node.id, input.broken);
+        this.trouble(node.id, input.broken);
       }
     }
   }
@@ -213,13 +215,15 @@ export class PipelineRuntime {
     this.state = state;
     this.reason = this.masker.text(reason);
   }
-  private trouble(where: string, reason: string | null) {
+  private trouble(where: string, reason: string | null, away = reason !== null) {
     if (reason === null) this.troubles.delete(where);
     else {
       // Every attempt fails until it is over, and that is one error.
-      if (!this.troubles.has(where)) this.errors.add(this.masker.text(reason), where);
+      if (!this.away.has(where)) this.errors.outage(this.masker.text(reason), where);
       this.troubles.set(where, reason);
     }
+    if (away) this.away.add(where);
+    else this.away.delete(where);
     if (this.state !== 'running' && this.state !== 'waiting') return;
     const [first] = this.troubles.values();
     if (first === undefined) this.setState('running');
@@ -698,7 +702,7 @@ export class PipelineRuntime {
       reconnected: () => {
         this.counters.reconnects++;
       },
-      trouble: (reason) => this.trouble(node.id, reason),
+      trouble: (reason, away) => this.trouble(node.id, reason, away),
       trace: (m) => this.trace(m),
     });
     this.sinks.set(node.id, sink);
@@ -910,9 +914,10 @@ export class PipelineRuntime {
   private report() {
     const elu = performance.eventLoopUtilization(this.busy);
     this.busy = performance.eventLoopUtilization();
-    this.link.stats(this.snapshot(this.latency.drain(), elu.utilization));
+    // Errors first: what is away from now on is part of the figures.
     const errors = this.errors.take();
     if (errors.length > 0) this.link.errors(errors);
+    this.link.stats(this.snapshot(this.latency.drain(), elu.utilization));
     for (const i of this.inputs)
       i.source?.lag().then(
         (lag) => {
@@ -926,6 +931,7 @@ export class PipelineRuntime {
       worker: this.job.worker,
       state: this.state,
       reason: this.reason,
+      away: [...this.away],
       counters: { ...this.counters },
       queues: Object.fromEntries(
         [...this.outputs].map(([id, o]) => [id, { size: o.size, peak: o.peak, limit: o.limit }]),
