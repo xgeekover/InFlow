@@ -111,7 +111,11 @@ jobs:
       - uses: actions/download-artifact@v7
         with: { pattern: inloop-*, path: files, merge-multiple: true }
       - run: cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
-      # A tag that is there already must be the commit that was checked, and a new one is made there.
       - run: |
-          if git ls-remote --exit-code origin "refs/tags/$TAG"; then test "$GITHUB_REF_TYPE" = tag; fi
-          gh release create "$TAG" files/* --target "$GITHUB_SHA" --title "InLoop ${TAG#v}" --notes-file "docs/releases/${TAG#v}.md"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then set -- --verify-tag; else
+            # Makes the tag on the commit that was checked. Where there is one, it may be on another.
+            code=0; git ls-remote --exit-code origin "refs/tags/$TAG" || code=$?
+            test "$code" = 2
+            set -- --target "$GITHUB_SHA"
+          fi
+          gh release create "$TAG" files/* "$@" --title "InLoop ${TAG#v}" --notes-file "docs/releases/${TAG#v}.md"
