@@ -61,13 +61,6 @@ jobs:
       - run: npm run package:${{ matrix.target }} -- --publish never
         env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
       - run: node tools/self-check.mjs
-      # The Intel build, which a Mac with Apple silicon translates.
-      - if: "!cancelled() && matrix.target == 'mac'"
-        run: |
-          # Without a certificate macOS takes the two builds for different apps, and would ask a
-          # person whether this one may read the key that the other has made.
-          security delete-generic-password -s 'InFlow Safe Storage'
-          node tools/self-check.mjs dist/mac/InFlow.app/Contents/MacOS/InFlow
       # Without a window setup takes the language of Windows and passes it on to the app.
       - if: matrix.target == 'win'
         shell: pwsh
@@ -84,9 +77,23 @@ jobs:
             dist/*.AppImage
             dist/*.deb
           retention-days: 7
+  # The Intel build comes from the same run. A Mac with Apple silicon translates it, and that is up to
+  # twenty times slower on these machines, so it is checked on a real one.
+  intel-mac:
+    needs: package
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v7
+        with: { name: inflow-mac, path: files }
+      - run: ditto -x -k files/*-mac-x64.zip app
+      - run: node tools/self-check.mjs app/InFlow.app/Contents/MacOS/InFlow
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [integration, package]
+    needs: [integration, package, intel-mac]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
