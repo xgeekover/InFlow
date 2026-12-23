@@ -56,6 +56,8 @@ async function save(item: Saving): Promise<void> {
       const items = saving;
       saving = [];
       saved = null;
+      // First, so that a run cut off right here has no finished step that its history does not know.
+      steps.flush();
       rpc.call<(string | null)[]>('record', items).then(resolve, reject);
     });
   });
