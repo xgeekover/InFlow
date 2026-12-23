@@ -51,6 +51,8 @@ mac:
 linux:
   # Ties the running window to its launcher, and so to the icon.
   syncDesktopName: true
+  # The usual sizes. Desktops do not look for the 1024 px of icon.png.
+  icon: build/icons
   category: Development
   maintainer: xgeekover <xgeekover@users.noreply.github.com>
   target: [AppImage, deb]
