@@ -377,7 +377,7 @@ export class PipelineRuntime {
     const { node } = input;
     const { channel } = this.job.endpoints[node.id]!;
     const token = input.progress.begin(record.partition, record.position, record.ts);
-    const origin = `${record.partition}:${record.position}`;
+    const origin = `${record.partition}:${record.name ?? record.position}`;
     const event: StreamEvent = {
       payload: null,
       headers: record.headers,

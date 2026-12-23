@@ -16,6 +16,8 @@ export interface SourceRecord {
   headers: Record<string, string>;
   /** The source may hand it out a second time after a new connection. */
   repeats?: boolean;
+  /** Tells it from others with the same position. */
+  name?: string;
   /** Decoded when `decode` is called, so that a message nobody can read is dealt with like any other error. */
   decode(): unknown;
 }
@@ -139,6 +141,7 @@ class InboxReader implements Source {
   /** Waiting for room, in the order in which they came. */
   private readonly room: Arrival[] = [];
   private parkedBytes = 0;
+  private ending = false;
   private closed = false;
 
   constructor(deps: SourceDeps) {
@@ -171,6 +174,8 @@ class InboxReader implements Source {
   private async receive(m: Inbound): Promise<OperationResult | undefined> {
     const { deps } = this;
     if (this.closed) throw new NotKept('The stream is not receiving');
+    // At the end everything that is here already is kept, also beyond the limit.
+    if (this.ending) return this.keep(m, 0, false);
     const bytes = m.payload instanceof Uint8Array ? m.payload.byteLength : 0;
     // Nobody overtakes those that wait already.
     const full = this.room.length > 0 || this.waiting + this.arrivals.length >= deps.settings.inboxSize;
@@ -183,6 +188,9 @@ class InboxReader implements Source {
       deps.dropped(1);
       return { status: '503', headers: {} };
     }
+    return this.keep(m, bytes, full && overflow === 'block');
+  }
+  private async keep(m: Inbound, bytes: number, park: boolean): Promise<OperationResult> {
     const payload = m.payload instanceof Uint8Array ? m.payload : (JSON.stringify(m.payload) ?? null);
     await new Promise<void>((kept, failed) => {
       const arrival: Arrival = {
@@ -197,7 +205,7 @@ class InboxReader implements Source {
         kept,
         failed: (e) => failed(new NotKept(`The event could not be kept: ${(e as Error).message}`)),
       };
-      if (full && overflow === 'block') {
+      if (park) {
         this.parkedBytes += bytes;
         this.room.push(arrival);
         return;
@@ -213,23 +221,26 @@ class InboxReader implements Source {
     this.flushing = true;
     setImmediate(() => {
       this.flushing = false;
-      const batch = this.arrivals;
-      this.arrivals = [];
-      if (batch.length === 0) return;
-      try {
-        this.deps.store.receive(batch.map((a) => a.row));
-      } catch (e) {
-        // A new connection is where a sender with an own queue begins again with what was not kept.
-        this.deps.dropped(batch.length);
-        this.deps.lost(`Events cannot be kept: ${(e as Error).message}`);
-        for (const a of batch) a.failed(e);
-        return;
-      }
-      this.waiting += batch.length;
-      for (const a of batch) a.kept();
-      for (const r of this.readers.splice(0)) r();
-      if (this.deps.data.overflow === 'dropOldest') this.dropOldest();
+      this.write();
     });
+  }
+  private write() {
+    const batch = this.arrivals;
+    this.arrivals = [];
+    if (batch.length === 0) return;
+    try {
+      this.deps.store.receive(batch.map((a) => a.row));
+    } catch (e) {
+      // A new connection is where a sender with an own queue begins again with what was not kept.
+      this.deps.dropped(batch.length);
+      this.deps.lost(`Events cannot be kept: ${(e as Error).message}`);
+      for (const a of batch) a.failed(e);
+      return;
+    }
+    this.waiting += batch.length;
+    for (const a of batch) a.kept();
+    for (const r of this.readers.splice(0)) r();
+    if (this.deps.data.overflow === 'dropOldest') this.dropOldest();
   }
   private dropOldest() {
     const over = this.waiting - this.deps.settings.inboxSize;
@@ -294,15 +305,21 @@ class InboxReader implements Source {
     this.deps.store.forget(this.processed, Date.now() - this.deps.settings.retentionMs);
   }
   async lag() {
-    return { inbox: this.waiting };
+    return { inbox: this.waiting + this.arrivals.length + this.room.length };
   }
   async close() {
-    this.closed = true;
+    this.ending = true;
     const endpoint = this.endpoint;
     this.endpoint = null;
-    for (const a of this.room.splice(0)) a.failed(new Error('The stream is not receiving'));
+    this.arrivals.push(...this.room.splice(0));
+    this.write();
     for (const r of this.readers.splice(0)) r();
+    // A moment for the confirmations of what was just written.
+    await new Promise((r) => setImmediate(r));
+    // The connection hands over what it has read already before it is gone.
     await endpoint?.close();
+    this.closed = true;
+    this.write();
   }
 }
 
@@ -349,13 +366,25 @@ class PollReader implements Source {
     const { rows } = result.payload as { rows: Record<string, unknown>[] };
     // More is probably waiting when the answer was full.
     this.next = rows.length >= max ? 0 : Date.now() + data.pollMs;
-    return rows.map((row) => {
+    const cursors = rows.map((row) => {
       const at = cursorOf(row, data.cursorField);
       if (at === undefined || at === null) throw new Error(`The query returns no column ${data.cursorField}`);
+      return at;
+    });
+    // Rows with the same cursor are done together: the next query would skip those that are left.
+    let safe = JSON.stringify(this.cursor);
+    let nth = 0;
+    return rows.map((row, i) => {
+      const at = cursors[i];
+      const own = JSON.stringify(at);
+      nth = i > 0 && own === JSON.stringify(cursors[i - 1]) ? nth + 1 : 0;
+      if (own !== JSON.stringify(cursors[i + 1])) safe = own;
       this.cursor = at;
       return {
         partition: this.partition,
-        position: JSON.stringify(at),
+        position: safe,
+        // The same each time it is read, so that whoever has seen it knows it again.
+        name: nth === 0 ? own : `${own}#${nth}`,
         ts: Date.now(),
         key: String(at),
         address: '',

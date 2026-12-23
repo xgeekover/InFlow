@@ -79,6 +79,9 @@ export function serveSpawns(port: PortLike, spawn: Spawn = spawnHere): (message:
   };
 }
 
+/** Nobody waits longer than this for a Worker to end, or a process that hangs would hold up the engine. */
+const END_MS = 10_000;
+
 /** The engine's line to that process. When it dies its Workers have ended, and new ones wait for the next. */
 export class RemoteSpawner {
   private readonly workers = new Map<number, WorkerEvents>();
@@ -137,7 +140,15 @@ export class RemoteSpawner {
         if (!this.workers.delete(w)) return;
         this.send({ w, end: true });
         // Without a process it has not begun.
-        if (this.port) await new Promise<void>((resolve) => this.ending.set(w, resolve));
+        if (!this.port) return;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, END_MS);
+          this.ending.set(w, () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+        this.ending.delete(w);
       },
     };
   };

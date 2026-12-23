@@ -10,7 +10,7 @@ import type {
   ProtocolAdapter,
 } from '../../core/port.ts';
 import { listOf, tlsOptions } from '../fields.ts';
-import { Pending } from '../inbox.ts';
+import { Inflow } from '../inbox.ts';
 import { mqttManifest } from './manifest.ts';
 
 type Qos = 0 | 1 | 2;
@@ -29,9 +29,9 @@ const nameOf = (session: string | undefined, topics: string[]) =>
         .digest('hex')
         .slice(0, 18)}`;
 
-/** Whether a topic belongs to one of the filters, which may have wildcards or be shared by a group. */
+/** Whether a topic belongs to one of the filters, which may have wildcards or say how it is shared. */
 function matcherOf(filters: string[]): (topic: string) => boolean {
-  const rules = filters.map((f) => f.replace(/^\$share\/[^/]+\//, '').split('/'));
+  const rules = filters.map((f) => f.replace(/^\$(share\/[^/]+|queue|exclusive)\//, '').split('/'));
   return (topic) => {
     const parts = topic.split('/');
     return rules.some((rule) => {
@@ -47,6 +47,7 @@ function matcherOf(filters: string[]): (topic: string) => boolean {
 class MqttEndpoint implements Endpoint {
   private readonly config: Config;
   private readonly ctx: EndpointContext;
+  private readonly inflow = new Inflow();
   private client: MqttClient | null = null;
 
   constructor(config: Config, ctx: EndpointContext) {
@@ -79,8 +80,22 @@ class MqttEndpoint implements Endpoint {
     };
     // Before the connection is there: a broker with a session sends what it kept at once.
     if (ctx.paced) {
-      const pending = new Pending();
-      const matches = matcherOf(topics);
+      // A session under a name that the user chose may still have topics that were taken out since.
+      const matches = config.clientId ? matcherOf(topics) : () => true;
+      // The library goes on when it is told to, so not telling it is what pauses it.
+      let paused = false;
+      let goOn: (() => void) | null = null;
+      const line = this.inflow.join({
+        pause: () => {
+          paused = true;
+        },
+        resume: () => {
+          paused = false;
+          goOn?.();
+          goOn = null;
+        },
+      });
+      client.on('close', () => line.leave());
       const acknowledge = (client as unknown as { _sendPacket(p: object): void })._sendPacket.bind(client);
       client.handleMessage = (packet, next) => {
         const m = packet as IPublishPacket;
@@ -89,16 +104,13 @@ class MqttEndpoint implements Endpoint {
         // that could not be kept gets none, so it comes again with the next connection.
         const later = m.qos === 1;
         const body = m.payload as Buffer;
-        // A session under a name that the user chose may still have topics that were taken out.
-        const kept = matches(m.topic) ? receive(m.topic, body, m) : Promise.resolve();
-        pending.track(body.byteLength, kept);
-        kept.then(
-          () => {
-            if (later && client.connected) acknowledge({ cmd: 'puback', messageId: m.messageId, reasonCode: 0 });
-          },
-          () => {},
-        );
-        pending.whenFree(() => next(later ? new Error('acknowledged later') : undefined));
+        line.push(body.byteLength, async () => {
+          if (matches(m.topic)) await receive(m.topic, body, m);
+          if (later && client.connected) acknowledge({ cmd: 'puback', messageId: m.messageId, reasonCode: 0 });
+        });
+        const go = () => next(later ? new Error('acknowledged later') : undefined);
+        if (paused) goOn = go;
+        else go();
       };
     } else client.on('message', (topic, body, packet) => void receive(topic, body, packet));
     try {
@@ -129,6 +141,7 @@ class MqttEndpoint implements Endpoint {
     const client = this.client;
     this.client = null;
     await client?.endAsync(true);
+    await this.inflow.drained();
   }
   executeBatch(ops: Operation[]): Promise<BatchResult> {
     return Promise.all(ops.map((op) => this.execute(op).catch((e: Error) => e)));

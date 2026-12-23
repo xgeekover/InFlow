@@ -325,8 +325,9 @@ export class ControlPlane {
       return saved;
     },
     'entity.remove': async ({ kind, id }: { kind: EntityKind; id: string }) => {
-      await this.deps.storage.remove(kind, id);
+      // First, because it may not be possible yet.
       if (kind === 'pipelines') await this.streams.remove(id);
+      await this.deps.storage.remove(kind, id);
       await this.changed(kind);
       return null;
     },

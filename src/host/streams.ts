@@ -80,6 +80,7 @@ export class Streams {
       await this.stop(pipelineId, 'stop', 3000);
       if (!over()) await new Promise((r) => setTimeout(r, 50));
     }
+    if (!over()) throw new AppError('busy', 'The stream does not stop. Try again in a moment.');
     const file = this.file(pipelineId);
     for (const end of ['', '-wal', '-shm']) rmSync(`${file}${end}`, { force: true });
   }

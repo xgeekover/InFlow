@@ -1,6 +1,7 @@
 import { existsSync, renameSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { Limits } from '../../shared/ipc.ts';
+import { openDatabase } from './database.ts';
 
 /**
  * Version 1 had another name and with it another folder. The first start takes a copy of what is
@@ -14,9 +15,11 @@ export function adoptOldDatabase(file: string, old: string): boolean {
   rmSync(part, { force: true });
   try {
     copy(old, part);
+    // Here, where a failure still leaves the way free for a new database.
+    openDatabase(part).db.close();
     renameSync(part, file);
   } catch (e) {
-    rmSync(part, { force: true });
+    for (const end of ['', '-wal', '-shm']) rmSync(`${part}${end}`, { force: true });
     throw e;
   }
   return true;

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -249,9 +249,17 @@ describe('the data of version 1', () => {
     expect(readdirSync(dir).sort()).toEqual(['broken.db', 'empty.db']);
 
     const old = new DatabaseSync(at('old.db'));
-    old.exec('CREATE TABLE runs (id TEXT); CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
-    old.exec("INSERT INTO runs VALUES ('a')");
+    const first = readFileSync(join(import.meta.dirname, '../../drizzle/0000_init.sql'), 'utf8');
+    old.exec(`${first.replaceAll('--> statement-breakpoint', '')}; PRAGMA user_version = 1`);
+    old.exec("INSERT INTO settings VALUES ('language', '\"en\"')");
     old.close();
+    // One that cannot be brought up to date is as good as none.
+    copyFileSync(at('old.db'), at('damaged.db'));
+    const damaged = new DatabaseSync(at('damaged.db'));
+    damaged.exec('PRAGMA user_version = 99');
+    damaged.close();
+    expect(() => adoptOldDatabase(at('new.db'), at('damaged.db'))).toThrow('newer version');
+    expect(readdirSync(dir).filter((f) => f.startsWith('new'))).toEqual([]);
     const before = readFileSync(at('old.db'));
     expect(adoptOldDatabase(at('new.db'), at('old.db'))).toBe(true);
     expect(adoptOldDatabase(at('new.db'), at('old.db'))).toBe(false);
