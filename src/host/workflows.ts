@@ -383,6 +383,7 @@ export class WorkflowRuntime {
   private async carryOut(entry: Entry): Promise<void> {
     const { runId, version } = entry;
     const { ctx } = this;
+    const subject = { kind: 'workflow', id: version.workflow.id, name: version.workflow.name } as const;
     const session = new RunSession({
       runId,
       kind: 'workflow',
@@ -399,6 +400,8 @@ export class WorkflowRuntime {
       pool: ctx.pool,
       storage: ctx.storage,
       progress: (e) => ctx.emit('run.progress', e),
+      failed: (text, where, handled) => ctx.errors.add({ ...subject, runId }, text, { where, handled }),
+      ended: (status) => ctx.errors.ended(subject, status),
     });
     entry.session = session;
     const { alone } = entry;
@@ -532,6 +535,9 @@ export class WorkflowRuntime {
         resumed++;
       } catch (e) {
         const message = `Not resumed: ${(e as Error).message}`;
+        const subject = { kind: 'workflow', id: run.scenarioId, name: run.scenarioName } as const;
+        this.ctx.errors.add({ ...subject, runId: run.id }, message);
+        this.ctx.errors.ended(subject, 'aborted');
         await this.ctx.storage.finishRun(run.id, 'aborted', Date.now(), {
           steps: { total: 0, passed: 0, failed: 0, skipped: 0 },
           assertions: { total: 0, failed: 0 },

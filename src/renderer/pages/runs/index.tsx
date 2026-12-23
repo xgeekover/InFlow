@@ -116,10 +116,13 @@ function RunDetail({ runId, onFollow }: { runId: string; onFollow: (correlationI
   const client = useQueryClient();
   const errorText = useErrorText();
   const settings = useSettings();
-  const [tab, setTab] = useState('overview');
+  const [failedFirst] = useState(() => useStore.getState().runView === 'failed');
+  const [tab, setTab] = useState(failedFirst ? 'steps' : 'overview');
+  // It is for this run and not for the next one that is looked at.
+  useEffect(() => useStore.setState({ runView: null }), []);
   const [removing, setRemoving] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const { data } = useQuery({ queryKey: ['runs', 'one', runId], queryFn: () => call('run.get', { runId }) });
+  const { data, error } = useQuery({ queryKey: ['runs', 'one', runId], queryFn: () => call('run.get', { runId }) });
   const retry = useMutation({
     mutationFn: () => call('workflow.retry', { runId }),
     onError: (e) => toast('bad', errorText(e)),
@@ -132,7 +135,8 @@ function RunDetail({ runId, onFollow }: { runId: string; onFollow: (correlationI
     mutationFn: () => call('ai.analyzeRun', { runId, language: lang }),
     onError: (e) => toast('bad', errorText(e)),
   });
-  if (!data) return <Empty>{t.common.loading}</Empty>;
+  // Runs are kept for a limited time, and errors that lead here for longer.
+  if (!data) return <Empty>{error ? errorText(error) : t.common.loading}</Empty>;
   const { run, snapshot } = data;
   const live = run.status === 'running' || run.status === 'queued';
   const hasSteps = run.kind === 'scenario' || run.kind === 'workflow';
@@ -203,7 +207,7 @@ function RunDetail({ runId, onFollow }: { runId: string; onFollow: (correlationI
           <Overview run={run} snapshot={snapshot} analysis={analyze.data?.text} />
         </TabPanel>
         <TabPanel value="steps" className="overflow-auto p-5">
-          <Steps runId={runId} live={live} />
+          <Steps runId={runId} live={live} failedFirst={failedFirst} />
         </TabPanel>
         <TabPanel value="flow" className="overflow-hidden">
           <Flow runId={runId} snapshot={snapshot} live={live} onFollow={onFollow} />
@@ -467,9 +471,9 @@ function RunChip({ runId }: { runId: string }) {
   );
 }
 
-function Steps({ runId, live }: { runId: string; live: boolean }) {
+function Steps({ runId, live, failedFirst }: { runId: string; live: boolean; failedFirst: boolean }) {
   const { t } = useLocale();
-  const [onlyFailed, setOnlyFailed] = useState(false);
+  const [onlyFailed, setOnlyFailed] = useState(failedFirst);
   const [open, setOpen] = useState<number | null>(null);
   const q = useInfiniteQuery({
     queryKey: ['runs', 'steps', runId, onlyFailed],
@@ -657,78 +661,85 @@ function Sequence({ messages, defs }: { messages: TraceRow[]; defs: Pick<Definit
   const shown = hops.find((h) => h.seq === open);
   return (
     <div className="grid gap-4" data-testid="sequence">
-      <div style={{ minWidth: lanes * 120 + 80 }}>
-        <div
-          className="ml-20 grid border-b pb-2 text-center font-medium text-sm"
-          style={{ gridTemplateColumns: `repeat(${lanes}, 1fr)` }}
-        >
-          <span>{t.runs.app}</span>
-          {systems.map((s) => (
-            <span key={s} className="truncate px-1" title={nameOf(s)}>
-              {nameOf(s)}
-            </span>
-          ))}
-        </div>
-        {hops.map((h) => {
-          const lane = systems.indexOf(h.systemId) + 1;
-          const bad = h.message.error !== '' || h.message.faults.length > 0;
-          const m = h.message;
-          return (
-            <button
-              key={h.seq}
-              type="button"
-              aria-expanded={open === h.seq}
-              onClick={() => setOpen(open === h.seq ? null : h.seq)}
-              className={cn(
-                'flex h-11 w-full text-left outline-none hover:bg-muted/60 focus-visible:bg-muted',
-                open === h.seq && 'bg-primary/8',
-              )}
-            >
-              <span className="w-20 shrink-0 self-center pr-3 text-right font-mono text-muted-foreground text-xs tabular-nums">
-                +{duration(h.ts - t0)}
+      {/* With many systems it is wider than the window, and then it alone scrolls. */}
+      <div className="overflow-x-auto">
+        <div style={{ minWidth: lanes * 120 + 80 }}>
+          <div
+            className="ml-20 grid border-b pb-2 text-center font-medium text-sm"
+            style={{ gridTemplateColumns: `repeat(${lanes}, 1fr)` }}
+          >
+            <span>{t.runs.app}</span>
+            {systems.map((s) => (
+              <span key={s} className="truncate px-1" title={nameOf(s)}>
+                {nameOf(s)}
               </span>
-              <span className="relative flex-1 self-stretch">
-                {Array.from({ length: lanes }, (_, i) => (
-                  <span key={i} className="absolute inset-y-0 border-l" style={{ left: `${center(i)}%` }} />
-                ))}
-                <span
-                  className={cn(
-                    'absolute bottom-2.5 border-t-2',
-                    bad ? 'border-bad text-bad' : h.toSystem ? 'border-primary text-primary' : 'border-busy text-busy',
-                  )}
-                  style={{ left: `${center(0)}%`, right: `${100 - center(lane)}%` }}
-                >
+            ))}
+          </div>
+          {hops.map((h) => {
+            const lane = systems.indexOf(h.systemId) + 1;
+            const bad = h.message.error !== '' || h.message.faults.length > 0;
+            const m = h.message;
+            return (
+              <button
+                key={h.seq}
+                type="button"
+                aria-expanded={open === h.seq}
+                onClick={() => setOpen(open === h.seq ? null : h.seq)}
+                className={cn(
+                  'flex h-11 w-full text-left outline-none hover:bg-muted/60 focus-visible:bg-muted',
+                  open === h.seq && 'bg-primary/8',
+                )}
+              >
+                <span className="w-20 shrink-0 self-center pr-3 text-right font-mono text-muted-foreground text-xs tabular-nums">
+                  +{duration(h.ts - t0)}
+                </span>
+                <span className="relative flex-1 self-stretch">
+                  {Array.from({ length: lanes }, (_, i) => (
+                    <span key={i} className="absolute inset-y-0 border-l" style={{ left: `${center(i)}%` }} />
+                  ))}
                   <span
                     className={cn(
-                      'absolute -top-[5px] size-2 rotate-45 border-current',
-                      h.toSystem ? 'right-0 border-t-2 border-r-2' : 'left-0 border-b-2 border-l-2',
+                      'absolute bottom-2.5 border-t-2',
+                      bad
+                        ? 'border-bad text-bad'
+                        : h.toSystem
+                          ? 'border-primary text-primary'
+                          : 'border-busy text-busy',
                     )}
-                  />
-                </span>
-                <span
-                  className="absolute top-1 flex items-center justify-center gap-1.5 px-3 text-xs"
-                  style={{ left: `${center(lane - 1)}%`, right: `${100 - center(lane)}%` }}
-                >
-                  <span className={cn('truncate', bad && 'text-bad')}>
-                    {m.phase === 'response'
-                      ? m.status || t.systems.reply
-                      : m.address || m.operation || channelOf(m.channelId)}
+                    style={{ left: `${center(0)}%`, right: `${100 - center(lane)}%` }}
+                  >
+                    <span
+                      className={cn(
+                        'absolute -top-[5px] size-2 rotate-45 border-current',
+                        h.toSystem ? 'right-0 border-t-2 border-r-2' : 'left-0 border-b-2 border-l-2',
+                      )}
+                    />
                   </span>
-                  {m.faults.map((f) => (
-                    <Badge key={f} tone="bad">
-                      {t.fault[f as 'delay'] ?? f}
-                    </Badge>
-                  ))}
-                  {h.transitMs !== null && (
-                    <span className="whitespace-nowrap font-mono text-muted-foreground tabular-nums">
-                      {duration(Math.max(0, h.transitMs))}
+                  <span
+                    className="absolute top-1 flex items-center justify-center gap-1.5 px-3 text-xs"
+                    style={{ left: `${center(lane - 1)}%`, right: `${100 - center(lane)}%` }}
+                  >
+                    <span className={cn('truncate', bad && 'text-bad')}>
+                      {m.phase === 'response'
+                        ? m.status || t.systems.reply
+                        : m.address || m.operation || channelOf(m.channelId)}
                     </span>
-                  )}
+                    {m.faults.map((f) => (
+                      <Badge key={f} tone="bad">
+                        {t.fault[f as 'delay'] ?? f}
+                      </Badge>
+                    ))}
+                    {h.transitMs !== null && (
+                      <span className="whitespace-nowrap font-mono text-muted-foreground tabular-nums">
+                        {duration(Math.max(0, h.transitMs))}
+                      </span>
+                    )}
+                  </span>
                 </span>
-              </span>
-            </button>
-          );
-        })}
+              </button>
+            );
+          })}
+        </div>
       </div>
       {shown && <MessageDetail message={shown.message} />}
     </div>

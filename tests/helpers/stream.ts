@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Endpoint, Operation, OperationResult, ProtocolAdapter } from '../../src/core/port.ts';
+import type { ErrorCount } from '../../src/core/tally.ts';
 import { Channel, Pipeline, type TraceMessage } from '../../src/shared/model.ts';
 import { PipelineRuntime } from '../../src/stream/pipeline.ts';
 import type { PipelineJob, StreamStats } from '../../src/stream/types.ts';
@@ -131,6 +132,7 @@ export function stream(
   const parsed = Pipeline.parse({ id: 'p', name: 'p', commitMs: 50, traceSample: 0, ...pipeline });
   const stats: StreamStats[] = [];
   const traces: TraceMessage[] = [];
+  const errors: ErrorCount[] = [];
   const runtime = new PipelineRuntime(
     {
       runId: 'r',
@@ -162,11 +164,12 @@ export function stream(
     {
       stats: (s) => stats.push(s),
       trace: (m) => traces.push(...m),
+      errors: (e) => errors.push(...e),
       startWorkflows: async (r) => extra.startWorkflows?.(r),
     },
     async () => adapter,
   );
-  return { runtime, stats, traces };
+  return { runtime, stats, traces, errors };
 }
 export async function until(check: () => boolean, ms = 5000): Promise<void> {
   const end = Date.now() + ms;

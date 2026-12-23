@@ -90,6 +90,7 @@ function Shell() {
         : {};
     }),
   );
+  const errors = useStore((s) => s.monitor?.errors ?? 0);
   useEffect(() => window.inloop.on('workflow.schedule', (e) => toast('bad', `${t.error.schedule}: ${e.error}`)), [t]);
   const pending = useStore((s) => s.pending);
   useEffect(() => {
@@ -134,6 +135,15 @@ function Shell() {
               >
                 <Icon className="size-4 shrink-0" />
                 <span className="sr-only xl:not-sr-only xl:min-w-0 xl:flex-1">{t.nav[p]}</span>
+                {p === 'monitor' && errors > 0 && (
+                  <span
+                    className="absolute top-0 right-0 rounded bg-surface px-1 text-[11px] text-bad tabular-nums leading-tight xl:static xl:bg-bad/12 xl:px-1.5 xl:text-xs xl:leading-normal"
+                    title={`${t.monitor.errors} (${t.monitor.last10})`}
+                    data-testid="recent-errors"
+                  >
+                    {errors > 999 ? '999+' : errors}
+                  </span>
+                )}
                 {(busy[p] ?? 0) > 0 && (
                   <span
                     className="absolute top-0 right-0 rounded bg-surface px-1 text-[11px] text-busy tabular-nums leading-tight xl:static xl:bg-busy/12 xl:px-1.5 xl:text-xs xl:leading-normal"

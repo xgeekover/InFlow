@@ -1,3 +1,4 @@
+import type { ErrorCount } from '../core/tally.ts';
 import { within } from '../engine/abort.ts';
 import type { LineRequest } from '../engine/services.ts';
 import type { ExecuteRequest } from '../engine/types.ts';
@@ -134,6 +135,7 @@ export class Lines {
       });
     } catch (e) {
       this.active.delete(line.id);
+      run.failed((e as Error).message);
       await run.close('failed', (e as Error).message, {});
       throw e instanceof AppError ? e : new AppError('startFailed', (e as Error).message);
     }
@@ -160,6 +162,7 @@ export class Lines {
     const active = this.active.get(lineId);
     if (!active) return;
     if (name === 'stats') active.figures = data as Figures;
+    else if (name === 'errors') for (const e of data as ErrorCount[]) active.run.failed(e.text, '', e.count);
     else if (name === 'finished') {
       active.finished = true;
       const { failed, lastError } = active.figures;
@@ -173,7 +176,9 @@ export class Lines {
   }
   state(lineId: string, state: string, reason: string) {
     const active = this.active.get(lineId);
-    if (active && state === 'ended') void this.end(lineId, active, 'failed', reason);
+    if (!active || state !== 'ended') return;
+    if (!active.ending) active.run.failed(reason);
+    void this.end(lineId, active, 'failed', reason);
   }
   async ask(lineId: string, method: string, params: unknown, signal: AbortSignal): Promise<unknown> {
     const active = this.active.get(lineId);

@@ -3,6 +3,7 @@ import { createCodec } from '../../core/codec.ts';
 import { attachCorrelation } from '../../core/correlation.ts';
 import { Histogram } from '../../core/histogram.ts';
 import { type Config, carriesHeaders, type Endpoint, type Inbound, type Operation } from '../../core/port.ts';
+import { Tally } from '../../core/tally.ts';
 import { renderPayload, renderRecord, renderText, renderValue, toText } from '../../core/template.ts';
 import { within } from '../../engine/abort.ts';
 import type { EndpointSpec } from '../../engine/endpoint-runtime.ts';
@@ -29,6 +30,7 @@ function sender(part: Extract<LoadPart, { role: 'send' }>, port: Port) {
   const latency = new Histogram();
   const counters: LoadCounters = { sent: 0, ok: 0, failed: 0, behindMs: 0, inFlight: 0, peakInFlight: 0 };
   const errors = new Map<string, number>();
+  const fresh = new Tally();
   const limit = Math.max(1, Math.floor(test.maxInFlight / test.workers));
   const abort = new AbortController();
   let connections: Endpoint[] = [];
@@ -42,11 +44,16 @@ function sender(part: Extract<LoadPart, { role: 'send' }>, port: Port) {
 
   const failed = (e: unknown, n: number) => {
     counters.failed += n;
-    const text = ((e as Error)?.message || String(e)).slice(0, 200);
+    // Cut only where passwords are hidden first, except for what is too long in any case.
+    const text = ((e as Error)?.message || String(e)).slice(0, 2000);
     if (errors.has(text) || errors.size < 20) errors.set(text, (errors.get(text) ?? 0) + n);
+    // A lost connection counts as no message, but it is one error.
+    fresh.add(text, '', Math.max(1, n));
   };
   const report = () => {
     port.report('stats', { ...counters, latency: latency.drain(), errors: [...errors], worker });
+    const failures = fresh.take();
+    if (failures.length > 0) port.report('errors', failures);
     counters.behindMs = 0;
     counters.peakInFlight = counters.inFlight;
   };

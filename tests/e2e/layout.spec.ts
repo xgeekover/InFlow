@@ -3,6 +3,7 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import en from '../../src/renderer/i18n/en.ts';
 import ko, { type Locale } from '../../src/renderer/i18n/ko.ts';
 import { expect, launch, test } from './app.ts';
+import { startFailing } from './failing.ts';
 
 /** The smallest window (800x560 with its frame), a laptop, the first size, Full HD and a large desk monitor. */
 const SIZES = [
@@ -122,7 +123,8 @@ const undo = async (page: Page, t: Locale) => {
 };
 /** Every page and every tab of it, with something in it. */
 const STOPS: [string, (page: Page) => Promise<unknown>, after?: (page: Page, t: Locale) => Promise<unknown>][] = [
-  ['monitor', (p) => nav(p, 'monitor')],
+  ['monitor', (p) => nav(p, 'monitor').then(() => tab(p, 0))],
+  ['monitor-errors', (p) => tab(p, 1)],
   ['designer', (p) => nav(p, 'designer')],
   [
     'designer-step',
@@ -190,6 +192,7 @@ for (const lang of ['ko', 'en'] as const)
       await press(start);
       await expect(page.getByTestId(there)).toBeVisible();
     }
+    await startFailing(page, lang, 200);
     const report: string[] = [];
     for (const size of SIZES) {
       await resize(app, page, size);

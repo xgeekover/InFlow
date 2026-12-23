@@ -67,6 +67,14 @@ function jsonOf(value: unknown): string {
   }
 }
 
+export interface OpenRuns {
+  kind: RunKind;
+  id: string;
+  name: string;
+  running: number;
+  waiting: number;
+}
+
 export class Storage {
   private readonly db: DatabaseSync;
   private readonly orm: Orm;
@@ -214,11 +222,18 @@ export class Storage {
     await this.orm.update(t.runs).set({ status, finishedAt, summary }).where(eq(t.runs.id, id));
   }
   /** Runs left behind by a crash can never finish on their own, except workflows, which have a saved state. */
-  async abortStaleRuns(): Promise<void> {
-    await this.orm
+  async abortStaleRuns(): Promise<Pick<RunRecord, 'id' | 'kind' | 'scenarioId' | 'scenarioName'>[]> {
+    const stale = await this.orm
       .update(t.runs)
       .set({ status: 'aborted', finishedAt: Date.now() })
-      .where(and(inArray(t.runs.status, ['running', 'queued']), ne(t.runs.kind, 'workflow')));
+      .where(and(inArray(t.runs.status, ['running', 'queued']), ne(t.runs.kind, 'workflow')))
+      .returning({
+        id: t.runs.id,
+        kind: t.runs.kind,
+        scenarioId: t.runs.scenarioId,
+        scenarioName: t.runs.scenarioName,
+      });
+    return stale as Pick<RunRecord, 'id' | 'kind' | 'scenarioId' | 'scenarioName'>[];
   }
   async setRunStatus(id: string, status: RunStatus): Promise<void> {
     await this.orm.update(t.runs).set({ status, finishedAt: null }).where(eq(t.runs.id, id));
@@ -317,6 +332,17 @@ export class Storage {
       .offset(q.offset)) as RunRecord[];
     const [total] = await this.orm.select({ n: count() }).from(t.runs).where(where);
     return { total: total!.n, items };
+  }
+  /** How many runs are going on or wait for their turn, by what they carry out. */
+  openRuns(): OpenRuns[] {
+    return this.db
+      .prepare(
+        `SELECT kind, scenario_id AS id, MAX(scenario_name) AS name,
+                SUM(status = 'running') AS running, SUM(status = 'queued') AS waiting
+         FROM runs WHERE status IN ('running', 'queued')
+         GROUP BY kind, scenario_id`,
+      )
+      .all() as never;
   }
   async run(id: string): Promise<{ run: RunRecord; snapshot: unknown }> {
     const [row] = await this.orm.select().from(t.runs).where(eq(t.runs.id, id));

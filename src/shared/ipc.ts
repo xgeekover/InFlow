@@ -159,6 +159,7 @@ export const REQUESTS = {
   'files.choose': z.null(),
   'monitor.now': z.null(),
   'monitor.history': z.object({ subject: z.string().max(200), since: z.number().min(0) }),
+  'monitor.errors': z.object({ minutes: z.number().int().min(1).max(1440) }),
   'run.cancel': z.object({ runId: Id }),
   'run.list': RunQuery,
   'run.get': z.object({ runId: Id }),
@@ -251,6 +252,7 @@ export interface Responses {
   'files.choose': Settings;
   'monitor.now': MonitorSnapshot;
   'monitor.history': MetricPoint[];
+  'monitor.errors': ErrorOverview;
   'run.cancel': null;
   'run.list': { total: number; items: RunRecord[] };
   'run.get': { run: RunRecord; snapshot: RunSnapshot };
@@ -387,6 +389,52 @@ export interface ProcessView {
   cpu: number;
   memoryMb: number;
 }
+/** One thing that runs or has run, with how it is doing. */
+export interface ErrorSubject {
+  kind: RunKind;
+  id: string;
+  name: string;
+  running: number;
+  waiting: number;
+  /** Runs that ended in the period. */
+  passed: number;
+  failed: number;
+  errors: number;
+  /** Those of them for which the flow has a path of its own. */
+  handled: number;
+  /** Different errors. */
+  groups: number;
+  lastText: string;
+  lastTs: number;
+  /** Errors in each part of the period. */
+  series: number[];
+}
+/** The same error, however often it happened. */
+export interface ErrorGroup {
+  key: string;
+  kind: RunKind;
+  id: string;
+  name: string;
+  /** Name of the step. */
+  where: string;
+  /** Empty for those that were too many different ones to keep apart. */
+  text: string;
+  count: number;
+  handled: number;
+  firstTs: number;
+  lastTs: number;
+  /** The last run that had it. */
+  runId: string;
+}
+export interface ErrorOverview {
+  /** Start of the period, and how long each part of the series is. */
+  from: number;
+  width: number;
+  subjects: ErrorSubject[];
+  /** The latest first, not more than fit on a page, with some of each subject. */
+  groups: ErrorGroup[];
+  groupCount: number;
+}
 /** What is going on at one moment, sent to the UI every second. */
 export interface MonitorSnapshot {
   ts: number;
@@ -398,6 +446,8 @@ export interface MonitorSnapshot {
   lines: LineStatus[];
   loads: LoadStatus[];
   endpoints: number;
+  /** Of the last ten minutes. */
+  errors: number;
 }
 /** One point of a curve. */
 export type MetricPoint = { ts: number } & Record<string, number>;

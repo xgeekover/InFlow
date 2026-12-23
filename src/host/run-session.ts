@@ -46,6 +46,10 @@ export interface RunSessionDeps {
   pool: EndpointPool;
   storage: Pick<StorageClient, 'append' | 'finishRun'>;
   progress(event: Events['run.progress']): void;
+  /** Every error, with passwords left out. `where` is the step, empty when it was the run as a whole. */
+  failed(text: string, where: string, handled: boolean): void;
+  /** The run is over, and does not go on later. */
+  ended(status: RunStatus): void;
 }
 
 /** Everything a flow needs to know about its definitions, gathered once. */
@@ -173,6 +177,7 @@ export class RunSession {
     );
     let status: RunStatus = 'failed';
     let error = '';
+    let thrown = false;
     try {
       if (this.deps.kind === 'scenario') await this.connect();
       const result = await this.deps.executor.run(
@@ -201,6 +206,7 @@ export class RunSession {
     } catch (e) {
       status = (e as AppError).code === 'cancelled' ? 'cancelled' : 'failed';
       error = (e as Error).message;
+      thrown = true;
       this.outOfMemory = (e as AppError).code === 'outOfMemory';
       this.lost = this.outOfMemory || (e as AppError).code === 'workerStopped';
     } finally {
@@ -218,9 +224,14 @@ export class RunSession {
     }
     error = clip(this.masker.text(error), 2000);
     this.summary.firstError ||= error;
+    // A flow that came to its end as failed has a step that failed, and that one is counted already.
+    if (status === 'failed' && (thrown || this.writeError)) this.deps.failed(error, '', false);
     this.summary.latency = summarizeLatency(this.latencies);
     // A workflow that lost its Worker is not over: it continues on another one.
-    if (!this.keepsOpen?.(this)) await this.deps.storage.finishRun(this.runId, status, Date.now(), this.summary);
+    if (!this.keepsOpen?.(this)) {
+      this.deps.ended(status);
+      await this.deps.storage.finishRun(this.runId, status, Date.now(), this.summary);
+    }
     return { status, error };
   }
   /** Asked at the end whether the run will go on later, in which case its record stays open. */
@@ -369,7 +380,10 @@ export class RunSession {
     this.summary.steps[s.status]++;
     this.summary.assertions.total += s.assertions.length;
     this.summary.assertions.failed += s.assertions.filter((a) => !a.passed).length;
-    if (s.status === 'failed') this.summary.firstError ||= `${s.label || s.kind}: ${s.message}`;
+    if (s.status === 'failed') {
+      this.summary.firstError ||= `${s.label || s.kind}: ${s.message}`;
+      this.deps.failed(s.message, s.label || s.kind, s.handled === true);
+    }
     this.steps.push(s);
   }
 

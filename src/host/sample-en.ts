@@ -108,7 +108,7 @@ export const SAMPLE_EN: Record<string, string> = {
   '설비 16대가 움직이는 가상 라인의 신호를 스트림이 처리합니다. 중간에 ERP가 2초 끊겨도 완성 실적이 모두 도착하는지 확인합니다.':
     'A stream handles the signals of a virtual line with 16 machines. Checks that every finished product reaches the ERP although it is away for 2 seconds.',
   '스트림 시작': 'Start the stream',
-  '제품이 나올 때까지': 'Until products come out',
+  '첫 제품이 나오기 직전까지': 'Until just before the first product',
   'ERP 2초 단절': 'ERP away for 2 s',
   '모두 만들 때까지': 'Until all are made',
   '모두 투입': 'All went in',

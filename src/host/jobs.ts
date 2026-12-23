@@ -41,13 +41,22 @@ export class DataRun {
   readonly masker: Masker;
   private readonly ctx: HostContext;
   private readonly kind: RunKind;
+  private readonly subject: { id: string; name: string };
   private readonly leases: Lease[] = [];
   private traces: TraceMessage[] = [];
   private flushing: NodeJS.Timeout | null = null;
   private writing: Promise<void> = Promise.resolve();
   messages = 0;
 
-  private constructor(ctx: HostContext, kind: RunKind, environment: Environment, defs: Definitions, origin: string) {
+  private constructor(
+    ctx: HostContext,
+    kind: RunKind,
+    subject: { id: string; name: string },
+    environment: Environment,
+    defs: Definitions,
+    origin: string,
+  ) {
+    this.subject = { id: subject.id, name: subject.name };
     this.origin = origin;
     this.ctx = ctx;
     this.kind = kind;
@@ -69,6 +78,7 @@ export class DataRun {
     const run = new DataRun(
       ctx,
       kind,
+      subject,
       environment,
       {
         ...all,
@@ -133,6 +143,12 @@ export class DataRun {
     );
   }
 
+  /** For the overview of errors. `where` is the step of a stream. */
+  failed(text: string, where = '', count = 1) {
+    const { id, name } = this.subject;
+    this.ctx.errors.add({ kind: this.kind, id, name, runId: this.runId }, this.masker.text(text), { where, count });
+  }
+
   record(messages: TraceMessage[]) {
     this.messages += messages.length;
     // Keeping up with what happens is worth more than keeping every message.
@@ -162,6 +178,7 @@ export class DataRun {
     this.flush();
     await this.writing;
     const text = this.masker.text(error).slice(0, 2000);
+    this.ctx.errors.ended({ kind: this.kind, ...this.subject }, status);
     await this.ctx.storage.finishRun(this.runId, status, Date.now(), {
       steps: { total: 0, passed: 0, failed: 0, skipped: 0 },
       assertions: { total: 0, failed: 0 },

@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test as base, type ElectronApplication, _electron as electron, expect, type Page } from '@playwright/test';
+import type { RequestInput, RequestName, Responses } from '../../src/shared/ipc.ts';
 
 const root = resolve(import.meta.dirname, '../..');
 
@@ -58,3 +59,18 @@ export async function run(page: Page, status: '성공' | '실패', timeout = 30_
   await page.getByRole('button', { name: '실행', exact: true }).click();
   await expect(page.getByTestId('run-state')).toContainText(status, { timeout });
 }
+/** What the page itself asks the engine for, without the way through its forms. */
+export const ask = async <K extends RequestName>(
+  page: Page,
+  name: K,
+  input: RequestInput<K>,
+): Promise<Responses[K]> => {
+  const r = await page.evaluate(
+    ([n, i]) =>
+      (window as unknown as { inloop: { invoke(n: unknown, i: unknown): Promise<unknown> } }).inloop.invoke(n, i),
+    [name, input] as const,
+  );
+  const { ok, data, error } = r as { ok: boolean; data: Responses[K]; error?: { message: string } };
+  if (!ok) throw new Error(error!.message);
+  return data;
+};

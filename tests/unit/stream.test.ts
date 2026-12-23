@@ -223,7 +223,7 @@ describe('event stream', () => {
       if (down) throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
       return undefined;
     };
-    const { runtime } = stream(adapter, { graph: simple({ retry: { attempts: 1, delayMs: 1, backoff: 1 } }) });
+    const { runtime, errors } = stream(adapter, { graph: simple({ retry: { attempts: 1, delayMs: 1, backoff: 1 } }) });
     await runtime.start();
     world.open = () => {
       if (down) throw new Error('connect ECONNREFUSED');
@@ -234,7 +234,57 @@ describe('event stream', () => {
     await runtime.stop('drain', 10_000);
     expect(ids(world.delivered)).toEqual(range(1000));
     expect(runtime.now().counters.reconnects).toBeGreaterThan(0);
+    // One outage is one error, however often it was tried.
+    expect(errors).toEqual([{ nodeId: 'out', text: 'connect ECONNREFUSED', count: 1, outage: true }]);
   });
+
+  it('tells of a source that is away from the start, once', async () => {
+    const { world, adapter } = memoryWorld();
+    world.push(10);
+    let down = true;
+    const { createLog } = adapter as { createLog: (...args: unknown[]) => unknown };
+    Object.assign(adapter, {
+      createLog: (...args: unknown[]) => {
+        if (down) throw new Error('connect ECONNREFUSED');
+        return createLog(...args);
+      },
+    });
+    const { runtime, errors, stats } = stream(adapter, { graph: simple() });
+    await runtime.start();
+    await until(() => stats.length > 0);
+    expect(stats.at(-1)).toMatchObject({ state: 'waiting', away: ['in'] });
+    down = false;
+    await until(() => world.delivered.length === 10);
+    await runtime.stop('drain', 5000);
+    expect(errors).toEqual([{ nodeId: 'in', text: 'connect ECONNREFUSED', count: 1, outage: true }]);
+    expect(runtime.now().away).toEqual([]);
+  });
+
+  it('tells once of a server that takes connections and never answers, beside each event that it cost', async () => {
+    const { world, adapter } = memoryWorld();
+    world.push(2);
+    let hangs = true;
+    world.receive = async () => {
+      if (hangs) throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+      return undefined;
+    };
+    const { runtime, errors } = stream(adapter, {
+      graph: simple({ batchSize: 1, retry: { attempts: 1, delayMs: 1, backoff: 1 } }),
+    });
+    await runtime.start();
+    await until(() => runtime.now().counters.dead === 1, 20_000);
+    // The next one meets the same silence.
+    await wait(700);
+    expect(runtime.now()).toMatchObject({ state: 'waiting', away: ['out'] });
+    hangs = false;
+    await until(() => world.delivered.length === 1);
+    expect(runtime.now()).toMatchObject({ state: 'running', away: [] });
+    await runtime.stop('stop', 1000);
+    expect(errors.map((e) => [e.text, e.count, e.outage])).toEqual([
+      ['socket hang up', 1, true],
+      ['socket hang up', 1, undefined],
+    ]);
+  }, 30_000);
 
   it('isolates a bad event, buries it and tries it again on request', async () => {
     const { world, adapter } = memoryWorld();
@@ -245,7 +295,7 @@ describe('event stream', () => {
       if (strict && ops.some((o) => (o.payload as { id: number }).id === 137)) throw new Error('value too long');
       return undefined;
     };
-    const { runtime } = stream(adapter, { graph: simple({ retry: { attempts: 2, delayMs: 1, backoff: 1 } }) });
+    const { runtime, errors } = stream(adapter, { graph: simple({ retry: { attempts: 2, delayMs: 1, backoff: 1 } }) });
     await runtime.start();
     await until(() => world.committed.get('0') === 300);
     expect(ids(world.delivered)).toEqual(range(300).filter((i) => i !== 137));
@@ -261,6 +311,10 @@ describe('event stream', () => {
     await until(() => world.delivered.length === 300);
     await until(() => store.dead(10, 0, '').total === 0);
     await runtime.stop('stop', 1000);
+    expect(errors.map((e) => [e.nodeId, e.text])).toEqual([
+      ['out', 'value too long'],
+      ['out', 'value too long'],
+    ]);
   });
 
   it('stops at the bad event when it must not be skipped, and keeps the position before it', async () => {

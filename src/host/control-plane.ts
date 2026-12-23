@@ -214,7 +214,10 @@ export class ControlPlane {
     await this.ctx.loadSettings();
     if (this.deps.firstLanguage) await this.ctx.saveSettings({ language: this.deps.firstLanguage });
     await this.plugins.start();
-    await storage.abortStaleRuns();
+    for (const { id: runId, kind, scenarioId: id, scenarioName: name } of await storage.abortStaleRuns()) {
+      this.ctx.errors.add({ kind, id, name, runId }, 'The app ended while this was running');
+      this.ctx.errors.ended({ kind, id, name }, 'aborted');
+    }
     const cipher = await openStateCipher(dataDir, {
       load: async () => {
         const [stored] = await storage.secretsOf([STATE_KEY]);
@@ -258,6 +261,7 @@ export class ControlPlane {
     await this.workflows.stop();
     await this.workers.stop();
     await this.pool.closeAll();
+    await this.ctx.errors.stop();
   }
 
   /** Keeps the database from growing without end. */
@@ -527,6 +531,7 @@ export class ControlPlane {
     'monitor.now': async () => this.monitor.now(),
     'monitor.history': async ({ subject, since }: { subject: string; since: number }) =>
       this.monitor.history(subject, since),
+    'monitor.errors': async ({ minutes }: { minutes: number }) => this.ctx.errors.overview(minutes),
     'run.list': async (q: Parameters<StorageClient['runs']>[0]) => this.deps.storage.runs(q),
     'run.get': async ({ runId }: { runId: string }) => (await this.deps.storage.run(runId)) as Responses['run.get'],
     'run.steps': async (q: Parameters<StorageClient['steps']>[0]) => this.deps.storage.steps(q),

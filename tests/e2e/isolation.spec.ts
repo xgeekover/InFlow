@@ -1,21 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Page } from '@playwright/test';
-import type { RequestInput, RequestName, Responses } from '../../src/shared/ipc.ts';
 import { Workflow } from '../../src/shared/model.ts';
 import { chain } from '../helpers/graph.ts';
-import { expect, test } from './app.ts';
-
-const ask = async <K extends RequestName>(page: Page, name: K, input: RequestInput<K>): Promise<Responses[K]> => {
-  const r = await page.evaluate(
-    ([n, i]) =>
-      (window as unknown as { inloop: { invoke(n: unknown, i: unknown): Promise<unknown> } }).inloop.invoke(n, i),
-    [name, input] as const,
-  );
-  const { ok, data, error } = r as { ok: boolean; data: Responses[K]; error?: { message: string } };
-  if (!ok) throw new Error(error!.message);
-  return data;
-};
+import { ask, expect, test } from './app.ts';
 
 /**
  * V8 does not always manage to end only the Worker that asks for too much memory: a large block at

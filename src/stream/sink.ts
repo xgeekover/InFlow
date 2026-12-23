@@ -30,8 +30,8 @@ export interface SinkDeps {
   bury(event: StreamEvent, error: string, attempts: number): Promise<void>;
   retried(count: number): void;
   reconnected(): void;
-  /** `null` when everything is fine again. */
-  trouble(reason: string | null): void;
+  /** `null` when nothing is waited for any more, with `away` when the other side still did not answer. */
+  trouble(reason: string | null, away?: boolean): void;
   trace(message: TraceMessage): void;
 }
 interface Item {
@@ -91,6 +91,8 @@ export class Sink {
   private everOpen = false;
   /** What the stream is waiting for: a connection, or an answer that is not a refusal. */
   private troubled: 'connect' | 'deliver' | null = null;
+  /** Since the last sign of life. */
+  private away = false;
 
   constructor(deps: SinkDeps) {
     const { data } = deps.node;
@@ -113,12 +115,14 @@ export class Sink {
   }
   private trouble(what: 'connect' | 'deliver', reason: string) {
     this.troubled = what;
+    this.away = true;
     this.deps.trouble(reason);
   }
-  private fine() {
-    if (this.troubled === null) return;
+  private fine(away = false) {
+    if (this.troubled === null && this.away === away) return;
     this.troubled = null;
-    this.deps.trouble(null);
+    this.away = away;
+    this.deps.trouble(null, away);
   }
   start(): Promise<void>[] {
     return this.lanes.map((lane) => this.work(lane));
@@ -328,8 +332,8 @@ export class Sink {
       away = 0;
       if (attempts >= data.retry.attempts) {
         await this.deps.bury(left[0]!.event, error, attempts);
-        // The other side did answer, so nobody has to wait for it.
-        this.fine();
+        // Nobody has to wait for the other side any longer, even if it never answered.
+        this.fine(outage);
         return;
       }
       await sleep(Math.min(data.retry.delayMs * data.retry.backoff ** (attempts - 1), 60_000), this.deps.signal);
