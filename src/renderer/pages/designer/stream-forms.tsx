@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Conditions } from '@/components/conditions.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Input, Textarea } from '@/components/ui/input.tsx';
-import { Field, Section, Toggle } from '@/components/ui/misc.tsx';
+import { Field, PAIRS, Section, Toggle } from '@/components/ui/misc.tsx';
 import { Select } from '@/components/ui/select.tsx';
 import { useLocale } from '@/i18n/index.tsx';
 import type { Defs } from '@/lib/definitions.ts';
@@ -156,7 +156,7 @@ function SourceForm({ node, defs, set }: { node: NodeOf<'source'>; defs: Defs; s
           <Field label={f.query} hint={f.queryHint}>
             {(id) => <Textarea id={id} rows={6} value={d.query} onChange={(e) => set({ query: e.target.value })} />}
           </Field>
-          <div className="grid grid-cols-2 gap-3">
+          <div className={PAIRS}>
             <TextField
               label={f.cursorField}
               value={d.cursorField}
@@ -187,7 +187,7 @@ function WindowForm({ node, set }: { node: NodeOf<'window'>; set: SetData }) {
   return (
     <>
       <TextField label={f.windowKey} value={d.key} placeholder="payload.line" onChange={(key) => set({ key })} />
-      <div className="grid grid-cols-2 gap-3">
+      <div className={PAIRS}>
         <PickField
           label={f.windowBy}
           value={d.by}
@@ -247,7 +247,7 @@ function WindowForm({ node, set }: { node: NodeOf<'window'>; set: SetData }) {
               {a.fn !== 'count' && (
                 <Input
                   aria-label={f.left}
-                  className="col-span-2 font-mono text-xs"
+                  className="col-span-full font-mono text-xs"
                   value={a.field}
                   placeholder="payload.temperature"
                   onChange={(e) => change(i, { field: e.target.value })}
@@ -291,7 +291,7 @@ function SinkForm({ node, defs, set }: { node: NodeOf<'sink'>; defs: Defs; set: 
       />
       <OperationFields value={d} defs={defs} set={set} owner={node.label} payloadHint={f.templateHint} />
       <Section title={f.batching}>
-        <div className="grid grid-cols-2 gap-3">
+        <div className={PAIRS}>
           <NumberField
             label={f.batchSize}
             min={1}
@@ -310,7 +310,7 @@ function SinkForm({ node, defs, set }: { node: NodeOf<'sink'>; defs: Defs; set: 
         </div>
       </Section>
       <Section title={f.timing}>
-        <div className="grid grid-cols-2 gap-3">
+        <div className={PAIRS}>
           <NumberField
             label={f.timeout}
             min={1}
@@ -368,7 +368,7 @@ function TriggerForm({ node, set }: { node: NodeOf<'trigger'>; set: SetData }) {
         onChange={(workflowId) => set({ workflowId })}
         options={items.map((w) => ({ value: w.id, label: w.name }))}
       />
-      <div className="grid grid-cols-2 gap-3">
+      <div className={PAIRS}>
         <NumberField
           label={f.batchSize}
           min={1}

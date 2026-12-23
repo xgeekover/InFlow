@@ -1,6 +1,7 @@
+import { existsSync } from 'node:fs';
 import { MANIFESTS, peerConfig } from '../adapters/registry.ts';
 import { databaseFile } from '../shared/data-files.ts';
-import type { EventName, Events, ProcessView } from '../shared/ipc.ts';
+import { type EventName, type Events, Language, type ProcessView } from '../shared/ipc.ts';
 import { AppError, Rpc } from '../shared/rpc.ts';
 import { ControlPlane } from './control-plane.ts';
 import { DataClient } from './data-client.ts';
@@ -8,15 +9,19 @@ import { RemoteSpawner } from './exec-spawn.ts';
 import { adoptOldDatabase } from './storage/legacy.ts';
 import { startStorage } from './storage-client.ts';
 
-/** Entry of the engine process. Main gives it the data directory and where version 1 kept its data. */
+/**
+ * Entry of the engine process. Main gives it the data directory, where version 1 kept its data (or
+ * nothing) and the language for a first start.
+ */
 const dataDir = process.argv[2]!;
 const oldDatabase = process.argv[3];
 const database = databaseFile(dataDir);
 const port = process.parentPort;
 
 let notAdopted = '';
+let isNew = !existsSync(database);
 try {
-  if (oldDatabase) adoptOldDatabase(database, oldDatabase);
+  if (oldDatabase && adoptOldDatabase(database, oldDatabase)) isNew = false;
 } catch (e) {
   // The app is of use without it, and the old file is still there.
   notAdopted = (e as Error).message;
@@ -63,6 +68,8 @@ const plane = new ControlPlane({
   },
   spawn: runs.spawn,
   dataDir,
+  // Whoever used the app before keeps the language it had.
+  firstLanguage: isNew ? Language.catch('ko').parse(process.argv[4]) : null,
 });
 
 rpc.on<ProcessView[]>('processes', (processes) => plane.setProcesses(processes));

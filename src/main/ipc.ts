@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { EVENT_NAMES, type IpcResult, REQUESTS, type RequestName, type Responses } from '../shared/ipc.ts';
 import { AppError, toWireError } from '../shared/rpc.ts';
 import type { EngineProcess } from './engine-process.ts';
+import { inKorean } from './language.ts';
 import type { SecretVault } from './secret-vault.ts';
 
 type Input<K extends RequestName> = import('zod').output<(typeof REQUESTS)[K]>;
@@ -49,7 +50,7 @@ export function registerIpc(engine: EngineProcess, vault: SecretVault, isTrusted
     'plugin.install': async () => {
       const path = await chooseFolder();
       if (path === null) return null;
-      const ko = app.getLocale().startsWith('ko');
+      const ko = inKorean();
       const options = {
         type: 'warning' as const,
         message: ko ? '이 plugin을 설치할까요?' : 'Install this plugin?',

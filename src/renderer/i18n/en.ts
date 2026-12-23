@@ -18,6 +18,7 @@ const en: Locale = {
     groupDefine: 'Define',
   },
   common: {
+    basics: 'Basics',
     save: 'Save',
     cancel: 'Cancel',
     remove: 'Delete',
@@ -96,7 +97,7 @@ const en: Locale = {
     continueOnFail: 'Continue when this fails',
     running: 'Running',
     openRun: 'Open results',
-    messages: 'messages',
+    messages: 'Messages',
     newName: 'New scenario',
     copyName: 'copy',
     ai: 'Draft with AI',
@@ -420,6 +421,8 @@ const en: Locale = {
   systems: {
     connection: 'Connection and format',
     title: 'Systems and channels',
+    channels: 'Channels',
+    noChannels: 'No channels yet. A channel is one connection that this system offers or uses.',
     newSystem: 'New system',
     newChannel: 'New channel',
     role: 'Role',
@@ -540,6 +543,7 @@ const en: Locale = {
   },
   runs: {
     title: 'Run history',
+    results: 'Results',
     status: {
       queued: 'Waiting',
       running: 'Running',
@@ -623,6 +627,7 @@ const en: Locale = {
     modelsLoad: 'List',
     modelsFound: 'Models to choose from:',
     title: 'Settings',
+    general: 'Language and appearance',
     language: 'Language',
     theme: 'Theme',
     system: 'System',
@@ -667,6 +672,7 @@ const en: Locale = {
   },
   monitor: {
     title: 'Overview',
+    curves: 'Over time',
     idle: 'Nothing is running. Workflows and streams show up here once they start.',
     workflows: 'Workflows',
     scenarios: 'E2E scenarios',

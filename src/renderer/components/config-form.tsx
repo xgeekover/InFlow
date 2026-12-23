@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils.ts';
 import type { FieldDef } from '../../core/port.ts';
 import type { ConfigRecord } from '../../shared/model.ts';
 import { Input, Textarea } from './ui/input.tsx';
-import { Field, Toggle } from './ui/misc.tsx';
+import { FIELDS, Field, Toggle } from './ui/misc.tsx';
 import { Select } from './ui/select.tsx';
 
 /** Draws the settings an adapter describes. A new protocol needs no new screen. */
@@ -26,7 +26,7 @@ export function ConfigForm({
   const { lang } = useLocale();
   const set = (key: string, v: ConfigRecord[string]) => onChange({ ...value, [key]: v });
   return (
-    <div className="grid grid-cols-2 gap-3">
+    <div className={FIELDS}>
       {fields.map((f) => {
         const label = f.label[lang];
         const current = value[f.key];
@@ -41,7 +41,7 @@ export function ConfigForm({
           <Field
             key={f.key}
             label={`${label}${f.required ? ' *' : ''}`}
-            className={cn(f.type === 'text' && 'col-span-2')}
+            className={cn(f.type === 'text' && 'col-span-full')}
           >
             {(id) =>
               f.type === 'secret' ? (

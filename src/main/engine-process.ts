@@ -46,7 +46,7 @@ export class EngineProcess {
   /** The data of version 1 is there but could not be taken over. */
   oldDataLeft: (reason: string) => void = () => {};
 
-  /** `args`: the data directory, and the database of version 1 if there may be one. */
+  /** `args`: the data directory, the database of version 1 (or nothing) and the language for a first start. */
   constructor(args: string[], vault: Pick<SecretVault, 'resolve' | 'protect'>) {
     this.args = args;
     this.vault = vault;

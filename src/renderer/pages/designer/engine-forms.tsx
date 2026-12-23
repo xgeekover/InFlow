@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Assertions } from '@/components/conditions.tsx';
 import { KeyValues } from '@/components/key-values.tsx';
 import { Textarea } from '@/components/ui/input.tsx';
-import { Field, Section, Toggle } from '@/components/ui/misc.tsx';
+import { Field, PAIRS, Section, Toggle } from '@/components/ui/misc.tsx';
 import { useLocale } from '@/i18n/index.tsx';
 import type { Defs } from '@/lib/definitions.ts';
 import { useEntities } from '@/lib/queries.ts';
@@ -32,7 +32,7 @@ export function FileForm({ node, set }: { node: NodeOf<'file'>; set: SetData }) 
         <TextField label={f.fileTarget} value={d.target} onChange={(target) => set({ target })} />
       )}
       {holds && (
-        <div className="grid grid-cols-2 gap-3">
+        <div className={PAIRS}>
           <PickField
             label={f.fileFormat}
             value={d.format}

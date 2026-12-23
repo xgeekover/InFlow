@@ -30,7 +30,7 @@ export function Welcome({ sample, action, onCreate }: { sample: boolean; action:
       <div className="grid max-w-md gap-4">
         <h1 className="font-semibold text-2xl leading-snug">{sample ? t.welcome.title : t.common.empty}</h1>
         {sample && <p className="text-muted-foreground">{t.welcome.text}</p>}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {sample && (
             <Button variant="primary" onClick={() => void install()}>
               {t.welcome.sample}

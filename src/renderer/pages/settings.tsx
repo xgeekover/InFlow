@@ -5,7 +5,7 @@ import { SecretInput } from '@/components/config-form.tsx';
 import { Confirm } from '@/components/confirm.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Input } from '@/components/ui/input.tsx';
-import { Field, Section, Toggle } from '@/components/ui/misc.tsx';
+import { Columns, FIELDS, Field, PageBody, Section, Toggle } from '@/components/ui/misc.tsx';
 import { NumberInput } from '@/components/ui/number.tsx';
 import { Select } from '@/components/ui/select.tsx';
 import { useInstallSample } from '@/components/welcome.tsx';
@@ -40,95 +40,102 @@ export function SettingsPage() {
   };
   return (
     <div className="h-full overflow-auto">
-      <div className="grid max-w-2xl gap-6 p-6">
+      <PageBody>
         <h2 className="font-semibold text-lg">{s.title}</h2>
-        <div className="grid grid-cols-2 gap-4">
-          <Field label={s.language}>
-            {(id) => (
-              <Select
-                id={id}
-                value={settings.language}
-                onChange={(v) => void set({ language: v as 'ko' })}
-                options={[
-                  { value: 'ko', label: '한국어' },
-                  { value: 'en', label: 'English' },
-                ]}
-              />
-            )}
-          </Field>
-          <Field label={s.theme}>
-            {(id) => (
-              <Select
-                id={id}
-                value={settings.theme}
-                onChange={(v) => void set({ theme: v as 'dark' })}
-                options={(['light', 'dark', 'system'] as const).map((v) => ({ value: v, label: s[v] }))}
-              />
-            )}
-          </Field>
-        </div>
-        <Section title={s.security}>
-          <p className={secret?.protection === 'memory' ? 'text-sm text-warn' : 'text-sm'}>
-            {secret?.protection === 'memory' ? s.securityMemory : s.securityOs}{' '}
-            {secret && <span className="font-mono text-muted-foreground text-xs">({secret.backend})</span>}
-          </p>
-        </Section>
-        <Section
-          title={s.ai}
-          action={
-            <Toggle
-              label={t.common.enabled}
-              checked={settings.ai.enabled}
-              onChange={(enabled) => void set({ ai: { ...settings.ai, enabled } })}
-            />
-          }
-        >
-          <p className="text-muted-foreground text-sm">{s.aiHelp}</p>
-          {settings.ai.enabled && (
-            <AiForm key={settings.ai.provider} value={settings.ai} onChange={(ai) => set({ ai })} />
-          )}
-        </Section>
-        <Section title={s.limits}>
-          <p className="text-muted-foreground text-sm">{s.limitsHelp}</p>
-          <div className="grid grid-cols-3 gap-4">
-            {LIMITS.map(([key, min, max]) => (
-              <Field key={key} label={s[key]}>
+        <Columns className="@[100rem]:grid-cols-[repeat(3,minmax(0,1fr))]">
+          <Section panel title={s.general}>
+            <div className={FIELDS}>
+              <Field label={s.language}>
                 {(id) => (
-                  <NumberInput
+                  <Select
                     id={id}
-                    min={min}
-                    max={max}
-                    value={settings.limits[key]}
-                    onChange={(v) => void set({ limits: { ...settings.limits, [key]: v } })}
+                    value={settings.language}
+                    onChange={(v) => void set({ language: v as 'ko' })}
+                    options={[
+                      { value: 'ko', label: '한국어' },
+                      { value: 'en', label: 'English' },
+                    ]}
                   />
                 )}
               </Field>
-            ))}
-          </div>
-        </Section>
-        <Section title={s.files}>
-          <p className="text-muted-foreground text-sm">{s.filesHelp}</p>
-          <div className="flex items-center gap-3">
-            <span className="min-w-0 truncate font-mono text-xs">{settings.filesRoot || s.filesDefault}</span>
-            <Button onClick={() => void chooseFiles()}>{s.filesChoose}</Button>
-          </div>
-        </Section>
-        <Section title={t.nav.groupRun}>
-          <Toggle
-            label={s.background}
-            checked={settings.background}
-            onChange={(background) => void set({ background })}
-          />
-          <p className="text-muted-foreground text-xs">{s.backgroundHelp}</p>
-        </Section>
-        <Plugins />
-        <Section title={s.sample}>
-          <p className="text-muted-foreground text-sm">{s.sampleHelp}</p>
-          <Button className="justify-self-start" onClick={() => void install()}>
-            {s.sampleInstall}
-          </Button>
-        </Section>
-      </div>
+              <Field label={s.theme}>
+                {(id) => (
+                  <Select
+                    id={id}
+                    value={settings.theme}
+                    onChange={(v) => void set({ theme: v as 'dark' })}
+                    options={(['light', 'dark', 'system'] as const).map((v) => ({ value: v, label: s[v] }))}
+                  />
+                )}
+              </Field>
+            </div>
+          </Section>
+          <Section panel title={s.security}>
+            <p className={secret?.protection === 'memory' ? 'text-sm text-warn' : 'text-sm'}>
+              {secret?.protection === 'memory' ? s.securityMemory : s.securityOs}{' '}
+              {secret && <span className="font-mono text-muted-foreground text-xs">({secret.backend})</span>}
+            </p>
+          </Section>
+          <Section
+            panel
+            title={s.ai}
+            action={
+              <Toggle
+                label={t.common.enabled}
+                checked={settings.ai.enabled}
+                onChange={(enabled) => void set({ ai: { ...settings.ai, enabled } })}
+              />
+            }
+          >
+            <p className="text-muted-foreground text-sm">{s.aiHelp}</p>
+            {settings.ai.enabled && (
+              <AiForm key={settings.ai.provider} value={settings.ai} onChange={(ai) => set({ ai })} />
+            )}
+          </Section>
+          <Section panel title={s.files}>
+            <p className="text-muted-foreground text-sm">{s.filesHelp}</p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <span className="min-w-0 max-w-full truncate font-mono text-xs">
+                {settings.filesRoot || s.filesDefault}
+              </span>
+              <Button onClick={() => void chooseFiles()}>{s.filesChoose}</Button>
+            </div>
+          </Section>
+          <Section panel title={t.nav.groupRun}>
+            <Toggle
+              label={s.background}
+              checked={settings.background}
+              onChange={(background) => void set({ background })}
+            />
+            <p className="text-muted-foreground text-xs">{s.backgroundHelp}</p>
+          </Section>
+          <Section panel title={s.sample}>
+            <p className="text-muted-foreground text-sm">{s.sampleHelp}</p>
+            <Button className="justify-self-start" onClick={() => void install()}>
+              {s.sampleInstall}
+            </Button>
+          </Section>
+          <Plugins />
+          <Section panel title={s.limits} className="@4xl:col-span-2">
+            <p className="text-muted-foreground text-sm">{s.limitsHelp}</p>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] items-end gap-x-4 gap-y-3">
+              {LIMITS.map(([key, min, max]) => (
+                <Field key={key} label={s[key]}>
+                  {(id) => (
+                    <NumberInput
+                      id={id}
+                      min={min}
+                      max={max}
+                      value={settings.limits[key]}
+                      onChange={(v) => void set({ limits: { ...settings.limits, [key]: v } })}
+                    />
+                  )}
+                </Field>
+              ))}
+            </div>
+          </Section>
+        </Columns>
+      </PageBody>
     </div>
   );
 }
@@ -163,6 +170,8 @@ function Plugins() {
   };
   return (
     <Section
+      panel
+      className="@4xl:col-span-2 @[100rem]:col-span-1"
       title={p.title}
       action={
         <Button
@@ -180,8 +189,8 @@ function Plugins() {
       <p className="text-muted-foreground text-sm">{p.help}</p>
       {data.length === 0 && <p className="text-muted-foreground text-sm">{p.empty}</p>}
       {data.map((x) => (
-        <div key={x.name} className="flex items-start gap-3 rounded-md border p-3" data-testid="plugin">
-          <div className="min-w-0 flex-1 text-sm">
+        <div key={x.name} className="flex flex-wrap items-start gap-3 rounded-md border p-3" data-testid="plugin">
+          <div className="min-w-0 flex-[1_1_12rem] text-sm">
             <div className="font-medium">
               {x.label} <span className="font-mono font-normal text-muted-foreground text-xs">{x.version}</span>
             </div>
@@ -228,7 +237,7 @@ function AiForm({ value, onChange }: { value: AiSettings; onChange: (v: AiSettin
     onSuccess: (list) => toast('ok', `${s.modelsFound} ${list.length}`),
   });
   return (
-    <div className="grid grid-cols-2 gap-4">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-x-4 gap-y-3">
       {/* A key belongs to one service, so changing the service or its address drops it. */}
       <Field label={s.provider}>
         {(id) => (
@@ -291,7 +300,7 @@ function AiForm({ value, onChange }: { value: AiSettings; onChange: (v: AiSettin
           </div>
         )}
       </Field>
-      <div className="col-span-2 grid gap-1">
+      <div className="col-span-full grid gap-1">
         <Toggle
           label={s.sendPayloads}
           checked={value.sendPayloads}

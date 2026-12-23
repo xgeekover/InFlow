@@ -1,8 +1,8 @@
 import { ArrowRight } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
-import { Figures, LineChart } from '@/components/chart.tsx';
+import { Charts, Figures } from '@/components/chart.tsx';
 import { Button } from '@/components/ui/button.tsx';
-import { Badge, Section } from '@/components/ui/misc.tsx';
+import { Badge, PageBody, Section } from '@/components/ui/misc.tsx';
 import { Select } from '@/components/ui/select.tsx';
 import { useLocale } from '@/i18n/index.tsx';
 import { useHistory } from '@/lib/monitor.ts';
@@ -13,7 +13,6 @@ import { metricLabel, metricValue } from '../../shared/metric-names.ts';
 import { StreamBadge } from './designer/stream-controls.tsx';
 
 const openItem = (page: Page, kind: OpenKind, id: string) => useStore.getState().go(page, () => show(kind, id));
-const COLUMNS = 'grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-x-8 gap-y-5';
 
 /** What is going on right now, and how it went over the last minutes or hours. */
 export function MonitorPage() {
@@ -27,8 +26,8 @@ export function MonitorPage() {
   const idle = w.active + scenarios.active + now.streams.length + now.lines.length + now.loads.length === 0;
   return (
     <div className="h-full overflow-auto" data-testid="monitor">
-      <div className="grid gap-7 p-6">
-        <div className="flex items-center justify-between">
+      <PageBody>
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold text-lg">{m.title}</h2>
           <Select
             aria-label={m.range}
@@ -42,7 +41,7 @@ export function MonitorPage() {
             ]}
           />
         </div>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-x-8 gap-y-4 border-b pb-6">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-3">
           <Tile
             label={m.workflows}
             value={w.active}
@@ -72,11 +71,12 @@ export function MonitorPage() {
           />
         </div>
         {idle && <p className="text-muted-foreground text-sm">{m.idle}</p>}
-        <div className={COLUMNS}>
-          {['eventsPerSecond', 'workflowsPerSecond', 'workflows', 'workflowsWaiting', 'cpu', 'memoryMb'].map((k) => (
-            <LineChart key={k} points={points} metric={k} />
-          ))}
-        </div>
+        <Section panel title={m.curves}>
+          <Charts
+            points={points}
+            metrics={['eventsPerSecond', 'workflowsPerSecond', 'workflows', 'workflowsWaiting', 'cpu', 'memoryMb']}
+          />
+        </Section>
         {now.streams.map((s) => (
           <Stream key={s.pipelineId} stream={s} minutes={minutes} />
         ))}
@@ -101,14 +101,14 @@ export function MonitorPage() {
           </Part>
         ))}
         <Processes now={now} />
-      </div>
+      </PageBody>
     </div>
   );
 }
 
 function Tile({ label, value, note }: { label: string; value: number; note: string }) {
   return (
-    <div>
+    <div className="min-w-0 rounded-lg border bg-surface px-4 py-3">
       <div className="text-muted-foreground text-xs">{label}</div>
       <div className="font-semibold text-2xl tabular-nums leading-tight">{value.toLocaleString()}</div>
       <div className="text-muted-foreground text-xs tabular-nums">{note}</div>
@@ -131,8 +131,9 @@ function Part({
   const { t } = useLocale();
   return (
     <Section
+      panel
       title={
-        <span className="flex items-center gap-2">
+        <span className="flex flex-wrap items-center gap-x-2">
           {title} <span className="font-normal text-muted-foreground text-xs">{kind}</span> {badge}
         </span>
       }
@@ -185,55 +186,53 @@ function Stream({ stream: s, minutes }: { stream: StreamStatus; minutes: number 
           heapMb: s.heapMb,
         }}
       />
-      <div className={COLUMNS}>
-        {['perSecond', 'lag', 'queue', 'p95', 'p99'].map((k) => (
-          <LineChart key={k} points={points} metric={k} />
-        ))}
-      </div>
+      <Charts points={points} metrics={['perSecond', 'lag', 'queue', 'p95', 'p99']} />
     </Part>
   );
 }
 
 const TABLE =
-  'w-full text-sm tabular-nums [&_td]:py-1.5 [&_td]:pr-6 [&_th]:py-1.5 [&_th]:pr-6 [&_th]:text-left [&_th]:font-medium [&_th]:text-muted-foreground [&_th]:text-xs [&_tr]:border-b';
+  'w-full text-sm tabular-nums [&_td]:py-1.5 [&_td]:pr-6 [&_th]:py-1.5 [&_th]:pr-6 [&_th]:text-left [&_th]:font-medium [&_th]:text-muted-foreground [&_th]:text-xs [&_tbody>tr:last-child]:border-b-0 [&_td]:whitespace-nowrap [&_th]:align-bottom [&_tr]:border-b';
 
 function LinesTable({ lines }: { lines: MonitorSnapshot['lines'] }) {
   const { t, lang } = useLocale();
   return (
-    <Section title={t.monitor.lines}>
-      <table className={TABLE}>
-        <thead>
-          <tr>
-            <th>{t.common.name}</th>
-            {['finished', 'inside', 'rejected', 'avgLeadMs', 'sent', 'failed', 'down'].map((k) => (
-              <th key={k}>{metricLabel(k, lang)}</th>
-            ))}
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {lines.map((l) => (
-            <tr key={l.lineId}>
-              <td className="font-medium">{l.name}</td>
-              <td>
-                {l.finished.toLocaleString()}
-                {l.items > 0 && ` / ${l.items.toLocaleString()}`}
-              </td>
-              <td>{l.inside.toLocaleString()}</td>
-              <td>{l.rejected.toLocaleString()}</td>
-              <td>{duration(l.avgLeadMs)}</td>
-              <td>{l.sent.toLocaleString()}</td>
-              <td className={l.failed > 0 ? 'text-bad' : ''}>{l.failed.toLocaleString()}</td>
-              <td>{l.stations.filter((s) => s.state === 'down').length}</td>
-              <td className="text-right">
-                <Button size="sm" variant="ghost" onClick={() => openItem('lines', 'lines', l.lineId)}>
-                  {t.monitor.open}
-                </Button>
-              </td>
+    <Section panel title={t.monitor.lines}>
+      <div className="overflow-x-auto">
+        <table className={TABLE}>
+          <thead>
+            <tr>
+              <th>{t.common.name}</th>
+              {['finished', 'inside', 'rejected', 'avgLeadMs', 'sent', 'failed', 'down'].map((k) => (
+                <th key={k}>{metricLabel(k, lang)}</th>
+              ))}
+              <th />
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {lines.map((l) => (
+              <tr key={l.lineId}>
+                <td className="font-medium">{l.name}</td>
+                <td>
+                  {l.finished.toLocaleString()}
+                  {l.items > 0 && ` / ${l.items.toLocaleString()}`}
+                </td>
+                <td>{l.inside.toLocaleString()}</td>
+                <td>{l.rejected.toLocaleString()}</td>
+                <td>{duration(l.avgLeadMs)}</td>
+                <td>{l.sent.toLocaleString()}</td>
+                <td className={l.failed > 0 ? 'text-bad' : ''}>{l.failed.toLocaleString()}</td>
+                <td>{l.stations.filter((s) => s.state === 'down').length}</td>
+                <td className="text-right">
+                  <Button size="sm" variant="ghost" onClick={() => openItem('lines', 'lines', l.lineId)}>
+                    {t.monitor.open}
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </Section>
   );
 }
@@ -242,6 +241,7 @@ function Processes({ now }: { now: MonitorSnapshot }) {
   const { t, lang } = useLocale();
   return (
     <Section
+      panel
       title={t.monitor.resources}
       action={<Badge>{`${metricLabel('busy', lang)} ${metricValue('busy', now.engine.busy)}`}</Badge>}
     >

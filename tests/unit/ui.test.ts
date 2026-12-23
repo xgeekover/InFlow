@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { MANIFESTS } from '../../src/adapters/registry.ts';
 import { validateGraph } from '../../src/core/graph.ts';
+import { sample } from '../../src/host/sample.ts';
+import { SAMPLE_EN } from '../../src/host/sample-en.ts';
 import en from '../../src/renderer/i18n/en.ts';
 import ko from '../../src/renderer/i18n/ko.ts';
 import { fieldsFromSample } from '../../src/renderer/lib/sample-fields.ts';
@@ -135,5 +137,16 @@ describe('forms', () => {
     const paths = (o: object, at = ''): string[] =>
       Object.entries(o).flatMap(([k, v]) => (typeof v === 'object' ? paths(v, `${at}${k}.`) : [`${at}${k}`]));
     expect(paths(en).sort()).toEqual(paths(ko).sort());
+  });
+  it('the sample factory is all English in English, and works on the same things', () => {
+    const strings = (v: unknown): string[] =>
+      typeof v === 'string' ? [v] : v !== null && typeof v === 'object' ? Object.values(v).flatMap(strings) : [];
+    const korean = (v: unknown) => strings(v).filter((x) => /[가-힣]/.test(x));
+    expect(korean(sample('en'))).toEqual([]);
+    // Every translation is used, so none is left behind when the sample changes.
+    expect([...new Set(korean(sample('ko')))].sort()).toEqual(Object.keys(SAMPLE_EN).sort());
+    expect(sample('en').map(([k, items]) => [k, items.map((i) => i.id)])).toEqual(
+      sample('ko').map(([k, items]) => [k, items.map((i) => i.id)]),
+    );
   });
 });

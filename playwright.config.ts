@@ -6,7 +6,7 @@ export default defineConfig({
   // FC_EXECUTABLE=<path> checks a packaged app instead of the build in `out/`.
   testMatch: process.env.FC_EXECUTABLE
     ? 'packaged.spec.ts'
-    : ['app.spec.ts', 'engines.spec.ts', 'load.spec.ts', 'isolation.spec.ts'],
+    : ['app.spec.ts', 'engines.spec.ts', 'load.spec.ts', 'isolation.spec.ts', 'layout.spec.ts'],
   workers: 1,
   timeout: 60_000,
   expect: { timeout: 10_000 },

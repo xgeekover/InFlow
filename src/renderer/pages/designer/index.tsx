@@ -355,115 +355,118 @@ function Editor({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-1.5 border-b bg-surface px-3">
-        <Select
-          aria-label={t.designer[list]}
-          className="w-64 font-medium"
-          value={saved.id}
-          onChange={(id) => leave(() => show(kind, id))}
-          options={flows.map((s) => ({ value: s.id, label: s.name }))}
-        />
-        <IconButton label={t.designer[TYPES[type].fresh]} onClick={onCreate}>
-          <Plus />
-        </IconButton>
-        <IconButton
-          label={t.designer.copyName}
-          onClick={async () => {
-            const copy = {
-              ...structuredClone(value),
-              id: newId(),
-              name: `${value.name} (${t.designer.copyName})`.slice(0, 120),
-            };
-            await save.mutateAsync({ kind, value: copy, quiet: true });
-            leave(() => show(kind, copy.id));
-          }}
-        >
-          <Copy />
-        </IconButton>
-        <IconButton label={t.common.remove} onClick={() => setDialog('remove')}>
-          <Trash2 />
-        </IconButton>
-        {settings?.ai.enabled && (
-          <IconButton label={t.designer.ai} onClick={() => setDialog('ai')}>
-            <Sparkles />
-          </IconButton>
-        )}
-        <div className="mx-1 h-5 border-l" />
-        <IconButton label={t.designer.undo} onClick={undo} disabled={!editor.canUndo}>
-          <Undo2 />
-        </IconButton>
-        <IconButton label={t.designer.redo} onClick={redo} disabled={!editor.canRedo}>
-          <Redo2 />
-        </IconButton>
-        <IconButton
-          label={t.designer.layout}
-          onClick={() => {
-            change((s) => ({ ...s, graph: autoLayout(s.graph) }));
-            setTimeout(() => void flow.fitView({ ...FIT, duration: 200 }), 50);
-          }}
-        >
-          <AlignVerticalSpaceAround />
-        </IconButton>
-        <Button onClick={() => void store()} disabled={!dirty}>
-          <Save />
-          {t.common.save}
-        </Button>
-        {dirty && <span className="text-warn text-xs">{t.common.unsaved}</span>}
-        <div className="flex-1" />
-        {environment && (
-          <Badge tone="primary" className="font-mono">
-            {t.mode[environment.mode]}
-          </Badge>
-        )}
-        {type === 'scenario' && !environment ? (
-          <span className="text-muted-foreground text-xs">{t.designer.noEnvironment}</span>
-        ) : (
+      <div className="@container shrink-0 border-b bg-surface">
+        <div className="flex min-h-12 flex-wrap items-center gap-1.5 px-3 py-1.5" data-testid="toolbar">
           <Select
-            aria-label={t.nav.environments}
-            className="w-48"
-            value={environment?.id ?? ''}
-            onChange={(id) =>
-              type === 'scenario'
-                ? useStore.getState().set({ environmentId: id })
-                : change((f) => ({ ...f, environmentId: id || null }) as Flow)
-            }
-            options={[
-              ...(type === 'scenario' ? [] : [{ value: '', label: t.designer.noEnvironmentNeeded }]),
-              ...defs.environments.map((e) => ({ value: e.id, label: e.name })),
-            ]}
+            aria-label={t.designer[list]}
+            className="w-auto min-w-40 max-w-96 flex-[1_1_12rem] font-medium"
+            value={saved.id}
+            onChange={(id) => leave(() => show(kind, id))}
+            options={flows.map((s) => ({ value: s.id, label: s.name }))}
           />
-        )}
-        {type === 'pipeline' ? (
-          <StreamControls
-            id={saved.id}
-            disabled={errors > 0}
-            nodes={value.graph.nodes}
-            beforeStart={() => store(true)}
-          />
-        ) : (
-          <>
-            {running && (
-              <Button
-                variant="danger"
-                className="border"
-                onClick={() => void call('run.cancel', { runId: mine.runId })}
-              >
-                <Square />
-                {t.designer.stop}
-              </Button>
+          <IconButton label={t.designer[TYPES[type].fresh]} onClick={onCreate}>
+            <Plus />
+          </IconButton>
+          <IconButton
+            label={t.designer.copyName}
+            onClick={async () => {
+              const copy = {
+                ...structuredClone(value),
+                id: newId(),
+                name: `${value.name} (${t.designer.copyName})`.slice(0, 120),
+              };
+              await save.mutateAsync({ kind, value: copy, quiet: true });
+              leave(() => show(kind, copy.id));
+            }}
+          >
+            <Copy />
+          </IconButton>
+          <IconButton label={t.common.remove} onClick={() => setDialog('remove')}>
+            <Trash2 />
+          </IconButton>
+          {settings?.ai.enabled && (
+            <IconButton label={t.designer.ai} onClick={() => setDialog('ai')}>
+              <Sparkles />
+            </IconButton>
+          )}
+          <div className="mx-1 h-5 border-l" />
+          <IconButton label={t.designer.undo} onClick={undo} disabled={!editor.canUndo}>
+            <Undo2 />
+          </IconButton>
+          <IconButton label={t.designer.redo} onClick={redo} disabled={!editor.canRedo}>
+            <Redo2 />
+          </IconButton>
+          <IconButton
+            label={t.designer.layout}
+            onClick={() => {
+              change((s) => ({ ...s, graph: autoLayout(s.graph) }));
+              setTimeout(() => void flow.fitView({ ...FIT, duration: 200 }), 50);
+            }}
+          >
+            <AlignVerticalSpaceAround />
+          </IconButton>
+          <Button onClick={() => void store()} disabled={!dirty}>
+            <Save />
+            {t.common.save}
+          </Button>
+          {dirty && <span className="whitespace-nowrap text-warn text-xs">{t.common.unsaved}</span>}
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
+            {environment && (
+              <Badge tone="primary" className="font-mono">
+                {t.mode[environment.mode]}
+              </Badge>
             )}
-            {(!running || type === 'workflow') && (
-              <Button
-                variant="primary"
-                disabled={errors > 0 || (type === 'scenario' && !environment)}
-                onClick={() => void start()}
-              >
-                <Play />
-                {t.designer.run}
-              </Button>
+            {type === 'scenario' && !environment ? (
+              <span className="text-muted-foreground text-xs">{t.designer.noEnvironment}</span>
+            ) : (
+              <Select
+                aria-label={t.nav.environments}
+                className="w-auto min-w-36 max-w-64"
+                value={environment?.id ?? ''}
+                onChange={(id) =>
+                  type === 'scenario'
+                    ? useStore.getState().set({ environmentId: id })
+                    : change((f) => ({ ...f, environmentId: id || null }) as Flow)
+                }
+                options={[
+                  ...(type === 'scenario' ? [] : [{ value: '', label: t.designer.noEnvironmentNeeded }]),
+                  ...defs.environments.map((e) => ({ value: e.id, label: e.name })),
+                ]}
+              />
             )}
-          </>
-        )}
+            {type === 'pipeline' ? (
+              <StreamControls
+                id={saved.id}
+                disabled={errors > 0}
+                nodes={value.graph.nodes}
+                beforeStart={() => store(true)}
+              />
+            ) : (
+              <>
+                {running && (
+                  <Button
+                    variant="danger"
+                    className="border"
+                    onClick={() => void call('run.cancel', { runId: mine.runId })}
+                  >
+                    <Square />
+                    {t.designer.stop}
+                  </Button>
+                )}
+                {(!running || type === 'workflow') && (
+                  <Button
+                    variant="primary"
+                    disabled={errors > 0 || (type === 'scenario' && !environment)}
+                    onClick={() => void start()}
+                  >
+                    <Play />
+                    {t.designer.run}
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
       </div>
 
       <div className="flex min-h-0 flex-1">
@@ -521,7 +524,8 @@ function Editor({
               pannable
               zoomable
               position="bottom-right"
-              className="!h-24 !w-36"
+              // Not a class: the drawing inside takes its size from here.
+              style={{ width: 144, height: 96 }}
               nodeColor="var(--muted-foreground)"
             />
           </ReactFlow>
@@ -539,7 +543,7 @@ function Editor({
             nodes={value.graph.nodes}
           />
         </div>
-        <aside className="w-80 shrink-0 overflow-auto border-l bg-surface">
+        <aside className="w-[clamp(17rem,23vw,28rem)] shrink-0 overflow-auto border-l bg-surface">
           {active ? (
             <Inspector
               key={active.id}
@@ -621,7 +625,7 @@ function StatusLine({
     return n ? `${n.label || t.node[n.kind]}: ` : '';
   };
   return (
-    <div className="absolute top-3 left-3 z-10 grid max-w-[60%] gap-2">
+    <div className="absolute top-3 left-3 z-10 grid max-w-[calc(100%-1.5rem)] gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"

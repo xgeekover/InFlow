@@ -5,6 +5,10 @@
 @custom-variant dark (&:is(.dark *));
 
 /* Neutral surfaces with a slight green cast, one teal accent, and colour kept for state. */
+/* Charts grow with the window, so a tall one is not left empty below them. */
+:root {
+  --chart-height: clamp(6rem, 12vh, 14rem);
+}
 :root {
   color-scheme: light;
   --background: oklch(0.975 0.004 190);

@@ -37,16 +37,20 @@ export function Palette({
 }) {
   const { t } = useLocale();
   return (
-    <div className="flex w-40 shrink-0 flex-col gap-3 overflow-auto border-r bg-surface p-2" data-testid="palette">
+    <div
+      className="relative flex w-14 shrink-0 flex-col gap-3 overflow-y-auto overflow-x-hidden border-r bg-surface p-2 xl:w-44"
+      data-testid="palette"
+    >
       {GROUPS[type].map(([group, kinds]) => (
-        <div key={group} className="grid gap-0.5">
-          <div className="px-2 pb-0.5 text-muted-foreground text-xs">{t.node[group]}</div>
+        <div key={group} className="grid gap-0.5 border-t pt-2 first:border-t-0 first:pt-0 xl:border-t-0 xl:pt-0">
+          <div className="sr-only text-muted-foreground text-xs xl:not-sr-only xl:px-2 xl:pb-0.5">{t.node[group]}</div>
           {kinds.map((kind) => {
             const Icon = NODE_ICONS[kind];
             return (
               <button
                 key={kind}
                 type="button"
+                title={t.node[kind]}
                 data-testid={`add-${kind}`}
                 disabled={disabled(kind)}
                 draggable
@@ -55,16 +59,16 @@ export function Palette({
                   e.dataTransfer.effectAllowed = 'copy';
                 }}
                 onClick={() => onAdd(kind)}
-                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+                className="flex min-h-8 items-center justify-center gap-2 rounded-md px-2 py-1 text-left text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 xl:justify-start"
               >
                 <Icon className={cn('size-4 shrink-0', NODE_TINT[kind])} />
-                <span className="min-w-0">{t.node[kind]}</span>
+                <span className="sr-only xl:not-sr-only xl:min-w-0">{t.node[kind]}</span>
               </button>
             );
           })}
         </div>
       ))}
-      <p className="px-2 text-muted-foreground text-xs">{t.designer.dragHint}</p>
+      <p className="hidden px-2 text-muted-foreground text-xs xl:block">{t.designer.dragHint}</p>
     </div>
   );
 }

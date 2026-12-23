@@ -17,6 +17,7 @@ const ko = {
     groupDefine: '정의',
   },
   common: {
+    basics: '기본 정보',
     save: '저장',
     cancel: '취소',
     remove: '삭제',
@@ -418,6 +419,8 @@ const ko = {
   systems: {
     connection: '접속과 형식',
     title: '시스템과 채널',
+    channels: '채널',
+    noChannels: '아직 채널이 없습니다. 채널은 이 시스템이 쓰는 접속 하나입니다.',
     newSystem: '새 시스템',
     newChannel: '새 채널',
     role: '역할',
@@ -539,6 +542,7 @@ const ko = {
   },
   runs: {
     title: '실행 이력',
+    results: '결과',
     status: {
       queued: '대기 중',
       running: '실행 중',
@@ -622,6 +626,7 @@ const ko = {
     modelsLoad: '목록',
     modelsFound: '고를 수 있는 모델',
     title: '설정',
+    general: '언어와 화면',
     language: '언어',
     theme: '테마',
     system: '시스템',
@@ -666,6 +671,7 @@ const ko = {
   },
   monitor: {
     title: '현황',
+    curves: '시간에 따른 변화',
     idle: '실행 중인 것이 없습니다. 업무 흐름이나 스트림을 시작하면 여기에 나타납니다.',
     workflows: '업무 흐름',
     scenarios: 'E2E 시나리오',

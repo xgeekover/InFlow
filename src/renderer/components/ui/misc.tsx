@@ -17,7 +17,7 @@ export function Field({
 }) {
   const id = useId();
   return (
-    <div className={cn('grid content-start gap-1', className)}>
+    <div className={cn('grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-1', className)}>
       <label htmlFor={id} className="font-medium text-muted-foreground text-xs">
         {label}
       </label>
@@ -76,12 +76,12 @@ export function Tabs({
 }) {
   return (
     <T.Root value={value} onValueChange={onChange} className={cn('flex min-h-0 flex-col', className)}>
-      <T.List className="flex shrink-0 gap-4 border-b px-4">
+      <T.List className="flex shrink-0 flex-wrap gap-x-4 border-b px-4">
         {tabs.map((t) => (
           <T.Trigger
             key={t.value}
             value={t.value}
-            className="-mb-px border-transparent border-b-2 py-2 text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:text-foreground focus-visible:underline data-[state=active]:border-primary data-[state=active]:font-medium data-[state=active]:text-foreground"
+            className="-mb-px whitespace-nowrap border-transparent border-b-2 py-2 text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:text-foreground focus-visible:underline data-[state=active]:border-primary data-[state=active]:font-medium data-[state=active]:text-foreground"
           >
             {t.label}
           </T.Trigger>
@@ -123,7 +123,7 @@ export function Dialog({
         >
           <D.Title className="font-semibold text-base">{title}</D.Title>
           <div className="min-w-0 text-sm">{children}</div>
-          {footer && <div className="flex justify-end gap-2">{footer}</div>}
+          {footer && <div className="flex flex-wrap justify-end gap-2">{footer}</div>}
         </D.Content>
       </D.Portal>
     </D.Root>
@@ -135,20 +135,58 @@ export function Section({
   action,
   children,
   className,
+  panel,
 }: {
   title: ReactNode;
   action?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** Stands by itself on the page, with an edge of its own. */
+  panel?: boolean;
 }) {
   return (
-    <section className={cn('grid gap-3 border-t pt-4 first:border-t-0 first:pt-0', className)}>
-      <div className="flex min-h-7 items-center justify-between gap-2">
-        <h3 className="font-semibold text-sm">{title}</h3>
+    <section
+      className={cn(
+        'grid content-start gap-3',
+        panel ? 'rounded-lg border bg-surface p-4' : 'border-t pt-4 first:border-t-0 first:pt-0',
+        className,
+      )}
+    >
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h3 className="min-w-0 font-semibold text-sm">{title}</h3>
         {action}
       </div>
       {children}
     </section>
+  );
+}
+
+/** Fields side by side: as many as fit, and those in a row share its whole width. */
+export const FIELDS = 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-x-4 gap-y-3';
+/** The same for the narrow panel of the designer. A long label takes two lines, and the boxes still line up. */
+export const PAIRS = 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,7.5rem),1fr))] items-end gap-3';
+
+/**
+ * What a page holds, laid out by the width of the page itself: the navigation and the lists beside
+ * it take different room in every window. Panels in `Columns` stand next to each other in a wide one.
+ */
+export function PageBody({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div className="@container">
+      <div data-testid="page-body" className={cn('grid grid-cols-[minmax(0,1fr)] gap-4 p-4 @4xl:p-5', className)}>
+        {children}
+      </div>
+    </div>
+  );
+}
+export function Columns({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div
+      data-full-rows
+      className={cn('grid grid-cols-[minmax(0,1fr)] gap-4 @4xl:grid-cols-[repeat(2,minmax(0,1fr))]', className)}
+    >
+      {children}
+    </div>
   );
 }
 

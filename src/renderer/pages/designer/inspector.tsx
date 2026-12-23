@@ -4,7 +4,7 @@ import { Assertions, Conditions } from '@/components/conditions.tsx';
 import { KeyValues } from '@/components/key-values.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Input, Textarea } from '@/components/ui/input.tsx';
-import { Field, Section, Toggle } from '@/components/ui/misc.tsx';
+import { Field, PAIRS, Section, Toggle } from '@/components/ui/misc.tsx';
 import { useLocale } from '@/i18n/index.tsx';
 import type { Defs } from '@/lib/definitions.ts';
 import { FAILABLE, type GraphIssue } from '../../../core/graph.ts';
@@ -169,7 +169,7 @@ function NodeForm({
             ]}
           />
           <TextField label={f.addressFilter} value={d.address} onChange={(address) => set({ address })} />
-          <div className="grid grid-cols-2 gap-3">
+          <div className={PAIRS}>
             <NumberField label={f.count} min={1} max={1_000_000} value={d.count} onChange={(count) => set({ count })} />
             <NumberField
               label={f.timeout}
@@ -336,7 +336,7 @@ function VerifyForm({ node, defs, set }: { node: NodeOf<'verify'>; defs: Defs; s
       {side('from', ['sent', 'received', 'emitted'])}
       {side('to', ['received', 'emitted'])}
       <Section title={t.node.groupCheck}>
-        <div className="grid grid-cols-2 gap-3">
+        <div className={PAIRS}>
           <NumberField label={f.maxMissing} value={d.maxMissing} onChange={(maxMissing) => set({ maxMissing })} />
           <NumberField
             label={f.maxDuplicates}
@@ -438,7 +438,7 @@ function ActionForm({ node, defs, set }: { node: NodeOf<'action'>; defs: Defs; s
         />
       </Section>
       <Section title={f.timing}>
-        <div className="grid grid-cols-2 gap-3">
+        <div className={PAIRS}>
           <NumberField
             label={f.timeout}
             min={1}

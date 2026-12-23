@@ -1,7 +1,8 @@
 import { ConfigForm } from '@/components/config-form.tsx';
 import { KeyValues } from '@/components/key-values.tsx';
 import { Input, Textarea } from '@/components/ui/input.tsx';
-import { Field, Section } from '@/components/ui/misc.tsx';
+import { Field, PAIRS, Section } from '@/components/ui/misc.tsx';
+
 import { NumberInput } from '@/components/ui/number.tsx';
 import { Select } from '@/components/ui/select.tsx';
 import { useLocale } from '@/i18n/index.tsx';
@@ -162,10 +163,13 @@ export function OperationFields({
         />
       )}
       {op && op.params.length > 0 && (
-        <ConfigForm fields={op.params} value={d.params} onChange={(params) => set({ params })} owner={owner} />
+        <div className={op.params.length > 1 ? 'col-span-full' : undefined}>
+          <ConfigForm fields={op.params} value={d.params} onChange={(params) => set({ params })} owner={owner} />
+        </div>
       )}
       {op?.hasPayload && (
         <Field
+          className="col-span-full"
           label={f.payload}
           hint={payloadHint ?? f.payloadHint}
           error={
@@ -176,7 +180,7 @@ export function OperationFields({
         </Field>
       )}
       {manifest?.headers && (
-        <Section title={f.headers}>
+        <Section title={f.headers} className="col-span-full">
           <KeyValues value={d.headers} onChange={(headers) => set({ headers })} />
         </Section>
       )}
@@ -193,7 +197,7 @@ export function FaultFields({ value, onChange }: { value: FaultSpec | null; onCh
   const s = value ?? FaultSpec.parse({ kind: 'delay' });
   const spec = (changes: Partial<FaultSpec>) => onChange({ ...s, ...changes });
   return (
-    <div className="grid grid-cols-2 gap-3">
+    <div className={PAIRS}>
       <PickField
         label={f.faultKind}
         value={s.kind}

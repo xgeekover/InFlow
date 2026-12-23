@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { app, Menu, nativeImage, Tray } from 'electron';
+import type { Language } from '../shared/ipc.ts';
 import type { EngineProcess } from './engine-process.ts';
 import { followSettings } from './follow-settings.ts';
 
@@ -11,9 +12,9 @@ export class Background {
 
   constructor(engine: EngineProcess, open: () => void) {
     this.open = open;
-    followSettings(engine, (s) => this.set(s.background));
+    followSettings(engine, (s) => this.set(s.background, s.language));
   }
-  private set(wanted: boolean) {
+  private set(wanted: boolean, language: Language) {
     this.wanted = wanted;
     if (!wanted) {
       this.tray?.destroy();
@@ -26,17 +27,17 @@ export class Background {
         // Some Linux desktops have no such place. The app then ends with its window.
         return;
       }
-      const ko = app.getLocale().startsWith('ko');
       this.tray.setToolTip('InFlow');
-      this.tray.setContextMenu(
-        Menu.buildFromTemplate([
-          { label: ko ? '열기' : 'Open', click: this.open },
-          { type: 'separator' },
-          { label: ko ? '종료' : 'Quit', click: () => app.quit() },
-        ]),
-      );
       this.tray.on('click', this.open);
     }
+    const ko = language === 'ko';
+    this.tray?.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: ko ? '열기' : 'Open', click: this.open },
+        { type: 'separator' },
+        { label: ko ? '종료' : 'Quit', click: () => app.quit() },
+      ]),
+    );
   }
   /** Without an icon nobody could find the app again, so it does not stay. */
   keepRunning(): boolean {

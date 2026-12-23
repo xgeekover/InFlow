@@ -1,7 +1,7 @@
 {
   "name": "inflow",
   "productName": "InFlow",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Industrial workflow automation, event streaming and end-to-end testing on one offline desktop",
   "homepage": "https://github.com/xgeekover/InFlow",
   "author": "xgeekover",

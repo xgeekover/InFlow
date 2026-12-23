@@ -8,7 +8,9 @@ import { JsonView } from './json-view.tsx';
 import { Badge } from './ui/misc.tsx';
 
 const COLUMNS =
-  'grid grid-cols-[7.5rem_9rem_2.25rem_minmax(6rem,1fr)_5rem_minmax(8rem,1.6fr)_5rem] items-center gap-2 px-3';
+  'grid grid-cols-[6rem_minmax(5rem,1fr)_1rem_minmax(5rem,1.2fr)_minmax(6rem,1.6fr)] items-center gap-2 px-3 @3xl:grid-cols-[6.5rem_minmax(7rem,0.8fr)_1.25rem_minmax(7rem,1fr)_4.5rem_minmax(9rem,2fr)_5rem]';
+/** Read in the message itself where the list has no room for it. */
+const WIDE = 'hidden @3xl:block';
 
 /** Only the visible rows exist in the page, so a run with many messages stays quick. */
 export function MessageList({
@@ -32,18 +34,18 @@ export function MessageList({
   });
   const shown = messages.find((m) => m.seq === open);
   return (
-    <div className={cn('grid gap-3', className)}>
+    <div className={cn('@container grid gap-3', className)}>
       <div className="overflow-hidden rounded-md border bg-surface">
         <div className={cn(COLUMNS, 'h-8 border-b bg-muted/60 text-muted-foreground text-xs')}>
           <span>{t.runs.time}</span>
           <span>{nameOf ? t.form.channel : t.runs.side}</span>
           <span />
           <span>{t.runs.address}</span>
-          <span>{t.form.status}</span>
+          <span className={WIDE}>{t.form.status}</span>
           <span>{t.runs.payload}</span>
-          <span className="text-right">{t.runs.duration}</span>
+          <span className={cn(WIDE, 'text-right')}>{t.runs.duration}</span>
         </div>
-        <div ref={box} className="max-h-[26rem] overflow-auto" data-testid="messages">
+        <div ref={box} className="max-h-[max(16rem,calc(100vh-20rem))] overflow-auto" data-testid="messages">
           <div style={{ height: rows.getTotalSize(), position: 'relative' }}>
             {rows.getVirtualItems().map((v) => {
               const m = messages[v.index]!;
@@ -70,7 +72,7 @@ export function MessageList({
                     className={cn('size-3.5', m.direction === 'in' ? 'text-busy' : 'text-primary')}
                   />
                   <span className="truncate font-mono">{m.address || m.operation}</span>
-                  <span className={cn('truncate font-mono', m.error && 'text-bad')}>{m.status}</span>
+                  <span className={cn('truncate font-mono', WIDE, m.error && 'text-bad')}>{m.status}</span>
                   <span className="flex min-w-0 items-center gap-1.5">
                     {m.faults.length > 0 && (
                       <Badge tone="bad">{m.faults.map((f) => t.fault[f as 'delay'] ?? f).join(', ')}</Badge>
@@ -79,7 +81,7 @@ export function MessageList({
                       {m.error || pretty(m.payload)?.replace(/\s+/g, ' ')}
                     </span>
                   </span>
-                  <span className="text-right font-mono tabular-nums">
+                  <span className={cn(WIDE, 'text-right font-mono tabular-nums')}>
                     {m.durationMs > 0 ? duration(m.durationMs) : ''}
                   </span>
                 </button>

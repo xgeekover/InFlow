@@ -1,12 +1,13 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, Menu, nativeTheme, net, protocol, session } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeTheme, net, protocol, screen, session } from 'electron';
 import { databaseFile } from '../shared/data-files.ts';
 import { Background } from './background.ts';
 import { EngineProcess } from './engine-process.ts';
 import { followSettings } from './follow-settings.ts';
 import { registerIpc } from './ipc.ts';
+import { firstLanguage, inKorean, setLanguage } from './language.ts';
 import { SecretVault } from './secret-vault.ts';
 import { runSelfCheck } from './self-check.ts';
 
@@ -55,11 +56,9 @@ async function start() {
   await app.whenReady();
   app.setName(NAME);
   const vault = new SecretVault();
-  const args = [app.getPath('userData')];
   // Not for a folder that was chosen on purpose, such as the one of a check.
   const old = join(app.getPath('appData'), 'MES Integration Workbench', 'workbench.db');
-  if (!dataArg) args.push(old);
-  const engine = new EngineProcess(args, vault);
+  const engine = new EngineProcess([app.getPath('userData'), dataArg ? '' : old, firstLanguage()], vault);
   engine.oldDataLeft = (reason) => tellOldDataLeft(old, reason);
 
   if (selfCheck) {
@@ -78,6 +77,7 @@ async function start() {
   nativeTheme.themeSource = 'dark';
   followSettings(engine, (s) => {
     nativeTheme.themeSource = s.theme;
+    setLanguage(s.language);
   });
   registerIpc(engine, vault, isTrusted);
   createWindow();
@@ -115,7 +115,7 @@ async function start() {
 }
 
 function tellOldDataLeft(old: string, reason: string) {
-  const ko = app.getLocale().startsWith('ko');
+  const ko = inKorean();
   const mine = databaseFile(app.getPath('userData'));
   void dialog.showMessageBox({
     type: 'warning',
@@ -163,11 +163,13 @@ function lockDown() {
 }
 
 function createWindow() {
+  // A small or scaled screen has less room than the first size asks for.
+  const room = screen.getPrimaryDisplay().workAreaSize;
   const window = new BrowserWindow({
-    width: 1480,
-    height: 940,
-    minWidth: 1100,
-    minHeight: 700,
+    width: Math.min(1480, room.width),
+    height: Math.min(940, room.height),
+    minWidth: 800,
+    minHeight: 560,
     show: false,
     title: 'InFlow',
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#101617' : '#f4f8f8',
@@ -183,7 +185,7 @@ function createWindow() {
   });
   window.once('ready-to-show', () => window.show());
   window.webContents.on('will-prevent-unload', (event) => {
-    const ko = app.getLocale().startsWith('ko');
+    const ko = inKorean();
     const choice = dialog.showMessageBoxSync(window, {
       type: 'warning',
       message: ko ? '저장하지 않은 변경이 있습니다.' : 'You have unsaved changes.',

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { expect, installSample, launch, pick, run, test } from './app.ts';
 
@@ -296,4 +297,21 @@ test('the data from when the app was called FlowCraft stays in use', async ({ da
   await app.close();
   expect(existsSync(join(former, 'inflow.db'))).toBe(false);
   expect(existsSync(join(dataDir, 'InFlow', 'inflow.db'))).toBe(false);
+});
+
+test('the first language is that of the PC, and a later start never changes it', async ({ dataDir }) => {
+  const title = (page: Page) => page.getByRole('button', { name: /^(샘플 공장 불러오기|Load the sample factory)$/ });
+  const first = await launch(dataDir, {}, 'en-US');
+  await expect(title(first.page)).toHaveText('Load the sample factory');
+  await first.app.close();
+  const second = await launch(dataDir, {}, 'ko');
+  await expect(title(second.page)).toHaveText('Load the sample factory');
+  await second.app.close();
+  // Data of an earlier version, where nobody had touched the settings: that app was in Korean.
+  const db = new DatabaseSync(join(dataDir, 'inflow.db'));
+  db.exec('DELETE FROM settings');
+  db.close();
+  const third = await launch(dataDir, {}, 'en-US');
+  await expect(title(third.page)).toHaveText('샘플 공장 불러오기');
+  await third.app.close();
 });

@@ -197,7 +197,7 @@ function DeadLetters({ id, nodes, onClose }: { id: string; nodes: FlowNode[]; on
         <Input
           aria-label={t.common.search}
           placeholder={t.common.search}
-          className="w-64"
+          className="w-full max-w-96"
           maxLength={200}
           value={text}
           onChange={(e) => {

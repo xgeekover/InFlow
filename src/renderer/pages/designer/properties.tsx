@@ -3,7 +3,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { KeyValues } from '@/components/key-values.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Input, Textarea } from '@/components/ui/input.tsx';
-import { Field, Section, Toggle } from '@/components/ui/misc.tsx';
+import { Field, PAIRS, Section, Toggle } from '@/components/ui/misc.tsx';
 import { useLocale } from '@/i18n/index.tsx';
 import { call } from '@/lib/api.ts';
 import { newId } from '@/lib/utils.ts';
@@ -102,7 +102,7 @@ function WorkflowSettings({
   const d = t.designer;
   return (
     <>
-      <div className="grid grid-cols-2 gap-3">
+      <div className={PAIRS}>
         <NumberField
           label={d.maxConcurrent}
           min={1}
@@ -266,7 +266,7 @@ function StreamSettings({ value: p, set }: { value: Pipeline; set: (c: Partial<P
     <>
       <Toggle label={d.autoStart} checked={p.autoStart} onChange={(autoStart) => set({ autoStart })} />
       <Section title={d.engineSettings}>
-        <div className="grid grid-cols-2 gap-3">
+        <div className={PAIRS}>
           <NumberField label={d.workers} min={1} max={16} value={p.workers} onChange={(workers) => set({ workers })} />
           <NumberField
             label={d.memoryMb}

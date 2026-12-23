@@ -9,7 +9,7 @@ export function EnvironmentSelect({ defs }: { defs: Defs }) {
   return (
     <Select
       aria-label={t.nav.environments}
-      className="w-48"
+      className="w-auto min-w-36 max-w-64"
       value={useChosenEnvironment(defs) ?? ''}
       onChange={(id) => useStore.getState().set({ environmentId: id || null })}
       options={[

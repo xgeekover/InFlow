@@ -102,29 +102,39 @@ function Shell() {
   const Current = PAGES[page][1];
   return (
     <div className="flex h-full">
-      <nav aria-label={t.app.name} className="flex w-48 shrink-0 flex-col gap-0.5 border-r bg-surface p-2">
-        <div className="px-2 pt-1.5 pb-3 font-semibold text-sm leading-tight">{t.app.name}</div>
+      <nav
+        aria-label={t.app.name}
+        className="relative flex w-14 shrink-0 flex-col gap-0.5 overflow-y-auto border-r bg-surface p-2 xl:w-48"
+      >
+        <div className="pt-1.5 pb-3 text-center font-semibold text-xs leading-tight xl:px-2 xl:text-left xl:text-sm">
+          {t.app.name}
+        </div>
         {(Object.keys(PAGES) as Page[]).map((p) => {
           const Icon = PAGES[p][0];
           return (
             <Fragment key={p}>
-              {GROUPS[p] && <div className="px-2 pt-3 pb-1 text-muted-foreground text-xs">{t.nav[GROUPS[p]]}</div>}
+              {GROUPS[p] && (
+                <div className="mx-1 my-1.5 border-t pt-0 text-muted-foreground text-xs xl:mx-0 xl:my-0 xl:border-0 xl:px-2 xl:pt-3 xl:pb-1">
+                  <span className="sr-only xl:not-sr-only">{t.nav[GROUPS[p]]}</span>
+                </div>
+              )}
               <button
                 type="button"
                 data-testid={`nav-${p}`}
                 aria-current={page === p ? 'page' : undefined}
+                title={t.nav[p]}
                 onClick={() => page !== p && useStore.getState().go(p)}
                 className={cn(
-                  'flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  'relative flex h-8 shrink-0 items-center justify-center gap-2.5 rounded-md px-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring xl:h-auto xl:min-h-8 xl:justify-start xl:py-1',
                   page === p ? 'bg-primary/12 font-medium text-primary' : 'hover:bg-muted',
                   p === 'settings' && 'mt-auto',
                 )}
               >
-                <Icon className="size-4" />
-                <span className="flex-1">{t.nav[p]}</span>
+                <Icon className="size-4 shrink-0" />
+                <span className="sr-only xl:not-sr-only xl:min-w-0 xl:flex-1">{t.nav[p]}</span>
                 {(busy[p] ?? 0) > 0 && (
                   <span
-                    className="rounded bg-busy/12 px-1.5 text-busy text-xs tabular-nums"
+                    className="absolute top-0 right-0 rounded bg-surface px-1 text-[11px] text-busy tabular-nums leading-tight xl:static xl:bg-busy/12 xl:px-1.5 xl:text-xs xl:leading-normal"
                     title={t.designer.running}
                     data-testid={`busy-${p}`}
                   >
@@ -168,7 +178,7 @@ function Toasts() {
   const { t } = useLocale();
   const toasts = useStore((s) => s.toasts);
   return (
-    <div aria-live="polite" className="fixed right-4 bottom-4 z-50 grid w-80 gap-2">
+    <div aria-live="polite" className="fixed right-4 bottom-4 z-50 grid w-[min(20rem,calc(100vw-2rem))] gap-2">
       {toasts.map((x) => (
         <div
           key={x.id}

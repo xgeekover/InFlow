@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, FileSpreadsheet, FileText, RotateCcw, Sparkles, Trash2, Waypoints } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
-import { Figures, LineChart } from '@/components/chart.tsx';
+import { Charts, Figures } from '@/components/chart.tsx';
 import { Confirm } from '@/components/confirm.tsx';
 import { JsonView } from '@/components/json-view.tsx';
 import { DetailHeader, ListItem, MasterDetail } from '@/components/master-detail.tsx';
@@ -9,7 +9,7 @@ import { MessageDetail, MessageList } from '@/components/message-list.tsx';
 import { RunBadge } from '@/components/run-badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Input } from '@/components/ui/input.tsx';
-import { Badge, Empty, Field, Section, TabPanel, Tabs, Toggle } from '@/components/ui/misc.tsx';
+import { Badge, Columns, Empty, Field, PageBody, Section, TabPanel, Tabs, Toggle } from '@/components/ui/misc.tsx';
 import { Select } from '@/components/ui/select.tsx';
 import { useLocale } from '@/i18n/index.tsx';
 import type { Locale } from '@/i18n/ko.ts';
@@ -152,8 +152,9 @@ function RunDetail({ runId, onFollow }: { runId: string; onFollow: (correlationI
     <div className="flex h-full flex-col">
       <DetailHeader
         title={
-          <span className="flex items-center gap-2">
-            {run.scenarioName} <RunBadge status={run.status} />
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate">{run.scenarioName}</span>
+            <RunBadge status={run.status} />
           </span>
         }
       >
@@ -198,7 +199,7 @@ function RunDetail({ runId, onFollow }: { runId: string; onFollow: (correlationI
           { value: 'messages', label: t.runs.messagesTab },
         ]}
       >
-        <TabPanel value="overview" className="overflow-auto p-5">
+        <TabPanel value="overview" className="overflow-auto">
           <Overview run={run} snapshot={snapshot} analysis={analyze.data?.text} />
         </TabPanel>
         <TabPanel value="steps" className="overflow-auto p-5">
@@ -260,8 +261,8 @@ function Overview({
     [t.runs.duration, run.finishedAt ? duration(run.finishedAt - run.startedAt) : '…'],
   ];
   return (
-    <div className="grid max-w-5xl gap-6">
-      <dl className="flex flex-wrap gap-x-10 gap-y-3">
+    <PageBody>
+      <dl className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-x-4 gap-y-3 rounded-lg border bg-surface p-4">
         {facts.map(([k, v]) => (
           <div key={k}>
             <dt className="text-muted-foreground text-xs">{k}</dt>
@@ -276,13 +277,13 @@ function Overview({
         </div>
       )}
       {analysis && (
-        <Section title={t.runs.analysis}>
+        <Section panel title={t.runs.analysis}>
           <p className="text-muted-foreground text-xs">{t.runs.analysisNote}</p>
-          <div className="whitespace-pre-wrap rounded-md border bg-surface p-3 text-sm">{analysis}</div>
+          <div className="whitespace-pre-wrap text-sm">{analysis}</div>
         </Section>
       )}
       {metrics.length > 0 && (
-        <Section title={t.runs.figures}>
+        <Section panel title={t.runs.figures}>
           <div data-testid="figures">
             <Figures
               items={metrics.map(([k, v]) => [
@@ -296,12 +297,12 @@ function Overview({
       )}
       <Curves run={run} />
       {s?.output !== undefined && s.output !== null && s.output !== '' && (
-        <Section title={t.runs.output}>
+        <Section panel title={t.runs.output}>
           <JsonView value={s.output} />
         </Section>
       )}
       {children && children.items.length > 0 && (
-        <Section title={t.runs.children}>
+        <Section panel title={t.runs.children}>
           <div className="grid gap-0.5" data-testid="children">
             {children.items.map((c) => (
               <ListItem key={c.id} active={false} onClick={() => useStore.setState({ selectedRun: c.id })}>
@@ -313,67 +314,71 @@ function Overview({
           </div>
         </Section>
       )}
-      {s && s.steps.total > 0 && (
-        <table className="w-fit text-sm tabular-nums [&_td]:py-1.5 [&_td]:pr-10 [&_th]:pr-10 [&_th]:text-left [&_th]:font-medium [&_th]:text-muted-foreground [&_tr]:border-b">
-          <tbody>
-            <tr>
-              <th>{t.runs.steps}</th>
-              <td>
-                {t.runs.status.passed} {s.steps.passed.toLocaleString()}
-              </td>
-              <td className={cn(s.steps.failed > 0 && 'text-bad')}>
-                {t.runs.status.failed} {s.steps.failed.toLocaleString()}
-              </td>
-              <td>
-                {t.runs.status.skipped} {s.steps.skipped.toLocaleString()}
-              </td>
-            </tr>
-            <tr>
-              <th>{t.runs.assertions}</th>
-              <td>
-                {t.runs.status.passed} {(s.assertions.total - s.assertions.failed).toLocaleString()}
-              </td>
-              <td className={cn(s.assertions.failed > 0 && 'text-bad')}>
-                {t.runs.status.failed} {s.assertions.failed.toLocaleString()}
-              </td>
-              <td />
-            </tr>
-            <tr>
-              <th>{t.runs.messages}</th>
-              <td colSpan={3}>{s.messages.toLocaleString()}</td>
-            </tr>
-            {s.latency.count > 0 && (
-              <tr>
-                <th>{t.runs.latency}</th>
-                <td>
-                  {t.runs.avg} {duration(s.latency.avg)}
-                </td>
-                <td>
-                  {t.runs.p95} {duration(s.latency.p95)}
-                </td>
-                <td>
-                  {t.interfaces.max} {duration(s.latency.max)}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      )}
-      <Section title={t.environments.bindings}>
-        <div className="flex flex-wrap gap-2">
-          {snapshot.defs.systems.map((x) => {
-            const real =
-              snapshot.environment.mode === 'real' ||
-              (snapshot.environment.mode === 'hybrid' && snapshot.environment.bindings[x.id] === 'real');
-            return (
-              <Badge key={x.id} tone={real ? 'primary' : 'plain'}>
-                {x.name} · {real ? t.mode.useReal : t.mode.useVirtual}
-              </Badge>
-            );
-          })}
-        </div>
-      </Section>
-    </div>
+      <Columns className={s && s.steps.total > 0 ? undefined : '@4xl:grid-cols-[minmax(0,1fr)]'}>
+        {s && s.steps.total > 0 && (
+          <Section panel title={t.runs.results}>
+            <table className="w-full text-sm tabular-nums [&_tr:last-child]:border-b-0 [&_td]:py-1.5 [&_td]:pr-3 [&_th]:pr-3 [&_th]:text-left [&_th]:font-medium [&_th]:text-muted-foreground [&_tr]:border-b">
+              <tbody>
+                <tr>
+                  <th>{t.runs.steps}</th>
+                  <td>
+                    {t.runs.status.passed} {s.steps.passed.toLocaleString()}
+                  </td>
+                  <td className={cn(s.steps.failed > 0 && 'text-bad')}>
+                    {t.runs.status.failed} {s.steps.failed.toLocaleString()}
+                  </td>
+                  <td>
+                    {t.runs.status.skipped} {s.steps.skipped.toLocaleString()}
+                  </td>
+                </tr>
+                <tr>
+                  <th>{t.runs.assertions}</th>
+                  <td>
+                    {t.runs.status.passed} {(s.assertions.total - s.assertions.failed).toLocaleString()}
+                  </td>
+                  <td className={cn(s.assertions.failed > 0 && 'text-bad')}>
+                    {t.runs.status.failed} {s.assertions.failed.toLocaleString()}
+                  </td>
+                  <td />
+                </tr>
+                <tr>
+                  <th>{t.runs.messages}</th>
+                  <td colSpan={3}>{s.messages.toLocaleString()}</td>
+                </tr>
+                {s.latency.count > 0 && (
+                  <tr>
+                    <th>{t.runs.latency}</th>
+                    <td>
+                      {t.runs.avg} {duration(s.latency.avg)}
+                    </td>
+                    <td>
+                      {t.runs.p95} {duration(s.latency.p95)}
+                    </td>
+                    <td>
+                      {t.interfaces.max} {duration(s.latency.max)}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </Section>
+        )}
+        <Section panel title={t.environments.bindings}>
+          <div className="flex flex-wrap gap-2">
+            {snapshot.defs.systems.map((x) => {
+              const real =
+                snapshot.environment.mode === 'real' ||
+                (snapshot.environment.mode === 'hybrid' && snapshot.environment.bindings[x.id] === 'real');
+              return (
+                <Badge key={x.id} tone={real ? 'primary' : 'plain'}>
+                  {x.name} · {real ? t.mode.useReal : t.mode.useVirtual}
+                </Badge>
+              );
+            })}
+          </div>
+        </Section>
+      </Columns>
+    </PageBody>
   );
 }
 
@@ -384,16 +389,15 @@ const CURVES: Partial<Record<RunKind, string[]>> = {
 };
 /** How a stream, a line or a load test went over its time. */
 function Curves({ run }: { run: RunRecord }) {
+  const { t } = useLocale();
   const subject = `${run.kind}:${run.kind === 'load' ? run.id : run.scenarioId}`;
   const names = CURVES[run.kind];
   const points = usePastHistory(names ? subject : '', run.startedAt, run.finishedAt);
   if (!names || points.length < 2) return null;
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-6" data-testid="curves">
-      {names.map((k) => (
-        <LineChart key={k} points={points} metric={k} />
-      ))}
-    </div>
+    <Section panel title={t.monitor.curves}>
+      <Charts points={points} metrics={names} testId="curves" />
+    </Section>
   );
 }
 function originText(origin: string, w: Locale['runs']): string {
@@ -419,8 +423,8 @@ function Everywhere({ start }: { start: string }) {
   const found = id.trim() === '' ? [] : (data?.items ?? []);
   const runs = [...new Set(found.map((m) => m.runId))];
   return (
-    <div className="grid gap-5 p-5" data-testid="everywhere">
-      <Field label={t.runs.acrossEngines} hint={t.runs.acrossHelp} className="max-w-xl">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-5 p-5" data-testid="everywhere">
+      <Field label={t.runs.acrossEngines} hint={t.runs.acrossHelp}>
         {(field) => (
           <Input
             id={field}
@@ -442,7 +446,9 @@ function Everywhere({ start }: { start: string }) {
               <RunChip key={r} runId={r} />
             ))}
           </div>
-          <Sequence messages={found} defs={defs} />
+          <div className="overflow-x-auto">
+            <Sequence messages={found} defs={defs} />
+          </div>
         </>
       ) : (
         <p className="text-muted-foreground text-sm">{t.common.empty}</p>
@@ -482,7 +488,7 @@ function Steps({ runId, live }: { runId: string; live: boolean }) {
   const items = q.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <div className="grid gap-3">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Toggle label={t.runs.onlyFailed} checked={onlyFailed} onChange={setOnlyFailed} />
         <span className="text-muted-foreground text-xs tabular-nums">
           {(q.data?.pages[0]?.total ?? 0).toLocaleString()}
@@ -521,7 +527,7 @@ function StepLine({ step: s, open, onToggle }: { step: StepRow; open: boolean; o
           className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')}
         />
         <RunBadge status={s.status} />
-        <span className="shrink-0 font-medium">{s.label || t.node[s.kind]}</span>
+        <span className="min-w-0 max-w-[50%] truncate font-medium">{s.label || t.node[s.kind]}</span>
         {s.iteration && <span className="shrink-0 font-mono text-muted-foreground text-xs">#{s.iteration}</span>}
         <span
           className={cn(
@@ -599,7 +605,7 @@ function Flow({
     placeholderData: keepPreviousData,
   });
   return (
-    <div className="grid h-full grid-cols-[17rem_1fr]">
+    <div className="grid h-full grid-cols-[clamp(12rem,18vw,20rem)_minmax(0,1fr)]">
       <div className="overflow-auto border-r p-2">
         <p className="px-2 pb-2 text-muted-foreground text-xs">{t.runs.flowHelp}</p>
         {flows.map((f) => (
@@ -648,14 +654,16 @@ function Sequence({ messages, defs }: { messages: TraceRow[]; defs: Pick<Definit
   const shown = hops.find((h) => h.seq === open);
   return (
     <div className="grid gap-4" data-testid="sequence">
-      <div style={{ minWidth: lanes * 125 + 80 }}>
+      <div style={{ minWidth: lanes * 120 + 80 }}>
         <div
           className="ml-20 grid border-b pb-2 text-center font-medium text-sm"
           style={{ gridTemplateColumns: `repeat(${lanes}, 1fr)` }}
         >
           <span>{t.runs.app}</span>
           {systems.map((s) => (
-            <span key={s}>{nameOf(s)}</span>
+            <span key={s} className="truncate px-1" title={nameOf(s)}>
+              {nameOf(s)}
+            </span>
           ))}
         </div>
         {hops.map((h) => {
@@ -745,11 +753,11 @@ function Messages({ runId, snapshot, live }: { runId: string; snapshot: RunSnaps
   const names = new Map(snapshot.defs.channels.map((c) => [c.id, c.name]));
   return (
     <div className="grid gap-3">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Input
           aria-label={t.common.search}
           placeholder={t.common.search}
-          className="w-64"
+          className="min-w-40 flex-[0_1_24rem]"
           value={typed}
           maxLength={200}
           onChange={(e) => setTyped(e.target.value)}

@@ -9,7 +9,19 @@ import { DetailHeader, ListItem, MasterDetail } from '@/components/master-detail
 import { MessageList } from '@/components/message-list.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Input, Textarea } from '@/components/ui/input.tsx';
-import { Badge, Dialog, Empty, Field, Section, TabPanel, Tabs, Toggle } from '@/components/ui/misc.tsx';
+import {
+  Badge,
+  Columns,
+  Dialog,
+  Empty,
+  FIELDS,
+  Field,
+  PageBody,
+  Section,
+  TabPanel,
+  Tabs,
+  Toggle,
+} from '@/components/ui/misc.tsx';
 import { NumberInput } from '@/components/ui/number.tsx';
 import { Select } from '@/components/ui/select.tsx';
 import { useLocale } from '@/i18n/index.tsx';
@@ -18,7 +30,7 @@ import { type Defs, useDefinitions } from '@/lib/definitions.ts';
 import { fingerprint, useDraft } from '@/lib/draft.ts';
 import { useErrorText, useSave } from '@/lib/queries.ts';
 import { leave, toast, useStore } from '@/lib/store.ts';
-import { duration, newId } from '@/lib/utils.ts';
+import { cn, duration, newId } from '@/lib/utils.ts';
 import type { AdapterManifest } from '../../core/port.ts';
 import { Channel, type ConfigRecord, Generator, RuleAction, SimRule, System } from '../../shared/model.ts';
 
@@ -26,10 +38,11 @@ export function SystemsPage() {
   const { t } = useLocale();
   const defs = useDefinitions();
   const save = useSave();
-  const [picked, setPicked] = useState<string | null>(null);
+  const [chosen, setPicked] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const { data: simulators = [] } = useQuery({ queryKey: ['simulators'], queryFn: () => call('simulator.list', null) });
   const select = (id: string) => leave(() => setPicked(id));
+  const picked = [...defs.systems, ...defs.channels].some((x) => x.id === chosen) ? chosen : defs.systems[0]?.id;
   const system = defs.systems.find((s) => s.id === picked);
   const channel = defs.channels.find((c) => c.id === picked);
 
@@ -99,7 +112,7 @@ export function SystemsPage() {
                     <ListItem key={c.id} active={picked === c.id} onClick={() => select(c.id)} className="pl-8">
                       <span className="min-w-0 flex-1 truncate">{c.name}</span>
                       {on && <span title={t.systems.running} className="size-2 rounded-full bg-ok" />}
-                      <span className="font-mono text-[11px] text-muted-foreground">
+                      <span className="hidden font-mono text-[11px] text-muted-foreground xl:inline">
                         {defs.manifests.find((m) => m.protocol === c.protocol)?.label ?? c.protocol}
                       </span>
                     </ListItem>
@@ -111,7 +124,13 @@ export function SystemsPage() {
       }
     >
       {system ? (
-        <SystemForm key={system.id} saved={system} onAddChannel={() => leave(() => setAdding(true))} />
+        <SystemForm
+          key={system.id}
+          saved={system}
+          defs={defs}
+          onOpen={select}
+          onAddChannel={() => leave(() => setAdding(true))}
+        />
       ) : channel ? (
         <ChannelForm
           key={channel.id}
@@ -123,9 +142,13 @@ export function SystemsPage() {
         <Empty>{t.systems.choose}</Empty>
       )}
       <Dialog open={adding} onClose={() => setAdding(false)} title={t.systems.newChannel}>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-2">
           {defs.manifests.map((m) => (
-            <Button key={m.protocol} className="h-10 justify-start" onClick={() => void addChannel(m.protocol)}>
+            <Button
+              key={m.protocol}
+              className="h-auto min-h-10 justify-start whitespace-normal text-left"
+              onClick={() => void addChannel(m.protocol)}
+            >
               {m.label}
             </Button>
           ))}
@@ -135,12 +158,23 @@ export function SystemsPage() {
   );
 }
 
-function SystemForm({ saved, onAddChannel }: { saved: System; onAddChannel: () => void }) {
+function SystemForm({
+  saved,
+  defs,
+  onOpen,
+  onAddChannel,
+}: {
+  saved: System;
+  defs: Defs;
+  onOpen: (channelId: string) => void;
+  onAddChannel: () => void;
+}) {
   const { t } = useLocale();
   const { draft, setDraft, dirty } = useDraft(saved);
   const [removing, setRemoving] = useState(false);
   const save = useSave();
   if (!draft) return null;
+  const channels = defs.channels.filter((c) => c.systemId === saved.id);
   return (
     <>
       <DetailHeader title={saved.name} dirty={dirty} unsavedLabel={t.common.unsaved}>
@@ -155,51 +189,85 @@ function SystemForm({ saved, onAddChannel }: { saved: System; onAddChannel: () =
           {t.common.save}
         </Button>
       </DetailHeader>
-      <div className="grid max-w-2xl gap-4 p-5">
-        <div className="grid grid-cols-2 gap-4">
-          <Field label={t.common.name}>
-            {(id) => (
-              <Input
-                id={id}
-                value={draft.name}
-                maxLength={120}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              />
-            )}
-          </Field>
-          <Field label={t.systems.role}>
-            {(id) => (
-              <Input
-                id={id}
-                list="roles"
-                value={draft.role}
-                maxLength={40}
-                onChange={(e) => setDraft({ ...draft, role: e.target.value })}
-              />
-            )}
-          </Field>
-        </div>
-        <datalist id="roles">
-          {['ERP', 'MES', 'ROBOT', 'PLC', 'WMS', 'QMS', 'DB', 'BROKER'].map((r) => (
-            <option key={r} value={r} />
-          ))}
-        </datalist>
-        <Field label={t.common.description}>
-          {(id) => (
-            <Textarea
-              id={id}
-              className="font-sans text-sm"
-              value={draft.description}
-              maxLength={2000}
-              onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-            />
-          )}
-        </Field>
-        <Button className="justify-self-start" onClick={onAddChannel}>
-          <Plug />
-          {t.systems.newChannel}
-        </Button>
-      </div>
+      <PageBody>
+        <Columns>
+          <Section panel title={t.common.basics}>
+            <div className={FIELDS}>
+              <Field label={t.common.name}>
+                {(id) => (
+                  <Input
+                    id={id}
+                    value={draft.name}
+                    maxLength={120}
+                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  />
+                )}
+              </Field>
+              <Field label={t.systems.role}>
+                {(id) => (
+                  <Input
+                    id={id}
+                    list="roles"
+                    value={draft.role}
+                    maxLength={40}
+                    onChange={(e) => setDraft({ ...draft, role: e.target.value })}
+                  />
+                )}
+              </Field>
+            </div>
+            <datalist id="roles">
+              {['ERP', 'MES', 'ROBOT', 'PLC', 'WMS', 'QMS', 'DB', 'BROKER'].map((r) => (
+                <option key={r} value={r} />
+              ))}
+            </datalist>
+            <Field label={t.common.description}>
+              {(id) => (
+                <Textarea
+                  id={id}
+                  className="font-sans text-sm"
+                  value={draft.description}
+                  maxLength={2000}
+                  onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                />
+              )}
+            </Field>
+          </Section>
+          <Section
+            panel
+            title={`${t.systems.channels} ${channels.length}`}
+            action={
+              <Button size="sm" onClick={onAddChannel}>
+                <Plug />
+                {t.systems.newChannel}
+              </Button>
+            }
+          >
+            {channels.length === 0 && <p className="text-muted-foreground text-sm">{t.systems.noChannels}</p>}
+            <div className="grid gap-1" data-testid="system-channels">
+              {channels.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => onOpen(c.id)}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="min-w-0 flex-[1_1_8rem] font-medium">{c.name}</span>
+                  <span className="font-mono text-muted-foreground text-xs">
+                    {defs.manifests.find((m) => m.protocol === c.protocol)?.label ?? c.protocol}
+                  </span>
+                  {c.realConfig && <Badge tone="primary">{t.mode.useReal}</Badge>}
+                  {c.virtualConfig && <Badge>{t.mode.useVirtual}</Badge>}
+                </button>
+              ))}
+            </div>
+          </Section>
+        </Columns>
+        {channels.length > 0 && (
+          <Section panel title={t.systems.live}>
+            <Live channelIds={channels.map((c) => c.id)} />
+          </Section>
+        )}
+      </PageBody>
       <ConfirmRemove
         open={removing}
         onClose={() => setRemoving(false)}
@@ -255,8 +323,11 @@ function ChannelForm({
         dirty={dirty}
         unsavedLabel={t.common.unsaved}
         title={
-          <span className="flex items-center gap-2">
-            {defs.systemName(saved.systemId)} / {saved.name} <Badge className="font-mono">{manifest.label}</Badge>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate">
+              {defs.systemName(saved.systemId)} / {saved.name}
+            </span>
+            <Badge className="font-mono">{manifest.label}</Badge>
           </span>
         }
       >
@@ -290,121 +361,127 @@ function ChannelForm({
           { value: 'live', label: t.systems.live },
         ]}
       >
-        <TabPanel value="connection" className="grid max-w-3xl gap-5 p-5">
-          <Field label={t.common.name}>
-            {(id) => (
-              <Input id={id} value={draft.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />
-            )}
-          </Field>
-          <p className="text-muted-foreground text-xs">{t.systems.variablesHint}</p>
-          <ConfigSection
-            title={t.systems.real}
-            empty={t.systems.noReal}
-            channel={draft}
-            newest={newest}
-            binding="real"
-            manifest={manifest}
-            environmentId={environment}
-            value={draft.realConfig}
-            onChange={(realConfig) => set({ realConfig })}
-          />
-          <ConfigSection
-            title={hasSimulator ? t.systems.virtual : t.systems.virtualDb}
-            empty={t.systems.noVirtual}
-            channel={draft}
-            newest={newest}
-            binding="virtual"
-            manifest={manifest}
-            environmentId={environment}
-            value={draft.virtualConfig}
-            onChange={(virtualConfig) => set({ virtualConfig })}
-          />
-          <Section title={t.systems.message}>
-            <div className="grid grid-cols-2 gap-3">
-              {manifest.payload === 'bytes' && (
-                <>
-                  <Field label={t.systems.format}>
-                    {(id) => (
-                      <Select
-                        id={id}
-                        value={draft.codec.format === 'schema' ? (draft.codec.schemaId ?? '') : draft.codec.format}
-                        onChange={(v) =>
-                          set({
-                            codec: {
-                              ...draft.codec,
-                              ...(v === 'json' || v === 'text' || v === 'hex'
-                                ? { format: v, schemaId: null }
-                                : { format: 'schema' as const, schemaId: v }),
-                            },
-                          })
-                        }
-                        options={[
-                          ...['json', 'text', 'hex'].map((v) => ({ value: v, label: v.toUpperCase() })),
-                          ...defs.schemas
-                            .filter((s) => s.format === 'fixed' || s.format === 'delimited')
-                            .map((s) => ({ value: s.id, label: `${s.name} (${t.interfaces[s.format]})` })),
-                        ]}
-                      />
-                    )}
-                  </Field>
-                  <Field label={t.systems.encoding}>
-                    {(id) => (
-                      <Select
-                        id={id}
-                        value={draft.codec.encoding}
-                        onChange={(v) => set({ codec: { ...draft.codec, encoding: v as 'utf8' } })}
-                        options={['utf8', 'latin1', 'euc-kr'].map((v) => ({ value: v, label: v.toUpperCase() }))}
-                      />
-                    )}
-                  </Field>
-                </>
-              )}
-              <Field label={t.systems.correlation}>
-                {(id) => (
-                  <Select
-                    id={id}
-                    value={draft.correlation.source}
-                    onChange={(source) =>
-                      set({
-                        correlation: {
-                          source: source as 'header',
-                          key: source === 'header' ? 'x-correlation-id' : source === 'payload' ? 'correlationId' : '',
-                        },
-                      })
-                    }
-                    options={[
-                      ...(manifest.headers ? [{ value: 'header', label: t.systems.corrHeader }] : []),
-                      { value: 'payload', label: t.systems.corrPayload },
-                      { value: 'none', label: t.systems.corrNone },
-                    ]}
-                  />
-                )}
-              </Field>
-              {draft.correlation.source !== 'none' && (
-                <Field label={t.systems.corrKey}>
+        <TabPanel value="connection">
+          <PageBody>
+            <Section panel title={t.common.basics}>
+              <div className={FIELDS}>
+                <Field label={t.common.name}>
                   {(id) => (
-                    <Input
+                    <Input id={id} value={draft.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />
+                  )}
+                </Field>
+                {manifest.payload === 'bytes' && (
+                  <>
+                    <Field label={t.systems.format}>
+                      {(id) => (
+                        <Select
+                          id={id}
+                          value={draft.codec.format === 'schema' ? (draft.codec.schemaId ?? '') : draft.codec.format}
+                          onChange={(v) =>
+                            set({
+                              codec: {
+                                ...draft.codec,
+                                ...(v === 'json' || v === 'text' || v === 'hex'
+                                  ? { format: v, schemaId: null }
+                                  : { format: 'schema' as const, schemaId: v }),
+                              },
+                            })
+                          }
+                          options={[
+                            ...['json', 'text', 'hex'].map((v) => ({ value: v, label: v.toUpperCase() })),
+                            ...defs.schemas
+                              .filter((s) => s.format === 'fixed' || s.format === 'delimited')
+                              .map((s) => ({ value: s.id, label: `${s.name} (${t.interfaces[s.format]})` })),
+                          ]}
+                        />
+                      )}
+                    </Field>
+                    <Field label={t.systems.encoding}>
+                      {(id) => (
+                        <Select
+                          id={id}
+                          value={draft.codec.encoding}
+                          onChange={(v) => set({ codec: { ...draft.codec, encoding: v as 'utf8' } })}
+                          options={['utf8', 'latin1', 'euc-kr'].map((v) => ({ value: v, label: v.toUpperCase() }))}
+                        />
+                      )}
+                    </Field>
+                  </>
+                )}
+                <Field label={t.systems.correlation}>
+                  {(id) => (
+                    <Select
                       id={id}
-                      className="font-mono text-xs"
-                      value={draft.correlation.key}
-                      onChange={(e) => set({ correlation: { ...draft.correlation, key: e.target.value } })}
+                      value={draft.correlation.source}
+                      onChange={(source) =>
+                        set({
+                          correlation: {
+                            source: source as 'header',
+                            key: source === 'header' ? 'x-correlation-id' : source === 'payload' ? 'correlationId' : '',
+                          },
+                        })
+                      }
+                      options={[
+                        ...(manifest.headers ? [{ value: 'header', label: t.systems.corrHeader }] : []),
+                        { value: 'payload', label: t.systems.corrPayload },
+                        { value: 'none', label: t.systems.corrNone },
+                      ]}
                     />
                   )}
                 </Field>
-              )}
-            </div>
-          </Section>
+                {draft.correlation.source !== 'none' && (
+                  <Field label={t.systems.corrKey}>
+                    {(id) => (
+                      <Input
+                        id={id}
+                        className="font-mono text-xs"
+                        value={draft.correlation.key}
+                        onChange={(e) => set({ correlation: { ...draft.correlation, key: e.target.value } })}
+                      />
+                    )}
+                  </Field>
+                )}
+              </div>
+            </Section>
+            <Columns>
+              <ConfigSection
+                title={t.systems.real}
+                empty={t.systems.noReal}
+                channel={draft}
+                newest={newest}
+                binding="real"
+                manifest={manifest}
+                environmentId={environment}
+                value={draft.realConfig}
+                onChange={(realConfig) => set({ realConfig })}
+              />
+              <ConfigSection
+                title={hasSimulator ? t.systems.virtual : t.systems.virtualDb}
+                empty={t.systems.noVirtual}
+                channel={draft}
+                newest={newest}
+                binding="virtual"
+                manifest={manifest}
+                environmentId={environment}
+                value={draft.virtualConfig}
+                onChange={(virtualConfig) => set({ virtualConfig })}
+              />
+            </Columns>
+            <p className="text-muted-foreground text-xs">{t.systems.variablesHint}</p>
+          </PageBody>
         </TabPanel>
-        <TabPanel value="behavior" className="grid max-w-3xl gap-5 p-5">
-          <BehaviorForm
-            value={draft.behavior}
-            onChange={(behavior) => set({ behavior })}
-            manifest={manifest}
-            defs={defs}
-          />
+        <TabPanel value="behavior">
+          <PageBody>
+            <BehaviorForm
+              value={draft.behavior}
+              onChange={(behavior) => set({ behavior })}
+              manifest={manifest}
+              defs={defs}
+            />
+          </PageBody>
         </TabPanel>
         <TabPanel value="live" className="p-5">
-          <Live channelId={saved.id} />
+          <Live channelIds={[saved.id]} />
         </TabPanel>
       </Tabs>
       <ConfirmRemove
@@ -453,6 +530,7 @@ function ConfigSection({
   if (!value)
     return (
       <Section
+        panel
         title={title}
         action={
           <Button size="sm" onClick={() => onChange({})}>
@@ -466,9 +544,10 @@ function ConfigSection({
   const host = value.host ?? fields.find((f) => f.key === 'host')?.default;
   return (
     <Section
+      panel
       title={title}
       action={
-        <div className="flex gap-1">
+        <div className="flex flex-wrap justify-end gap-1">
           <Button size="sm" variant="ghost" onClick={() => onChange(null)}>
             {t.systems.clearConfig}
           </Button>
@@ -531,6 +610,7 @@ function BehaviorForm({
   return (
     <>
       <Section
+        panel
         title={s.rules}
         action={
           <Button
@@ -556,13 +636,13 @@ function BehaviorForm({
       >
         <p className="text-muted-foreground text-xs">{s.rulesHelp}</p>
         {value.rules.map((r, i) => (
-          <div key={r.id} className="grid gap-3 rounded-md border bg-surface p-3">
-            <div className="flex items-center gap-2">
+          <div key={r.id} className="grid content-start gap-3 rounded-md border bg-surface p-3">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <Input
                 aria-label={t.common.name}
                 value={r.name}
                 maxLength={120}
-                className="font-medium"
+                className="min-w-0 flex-[1_1_12rem] font-medium"
                 onChange={(e) => setRule(i, { name: e.target.value })}
               />
               <Toggle label={t.common.enabled} checked={r.enabled} onChange={(enabled) => setRule(i, { enabled })} />
@@ -593,27 +673,29 @@ function BehaviorForm({
                 <Trash2 />
               </Button>
             </div>
-            <Field label={t.form.addressFilter}>
-              {(id) => (
-                <Input
-                  id={id}
-                  className="font-mono text-xs"
-                  value={r.address}
-                  onChange={(e) => setRule(i, { address: e.target.value })}
-                />
-              )}
-            </Field>
-            <Field label={s.when}>
-              {() => (
-                <Conditions
-                  value={r.when}
-                  onChange={(when) => setRule(i, { when })}
-                  placeholder="request.payload.orderNo"
-                />
-              )}
-            </Field>
+            <div className="grid gap-3 @4xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+              <Field label={t.form.addressFilter}>
+                {(id) => (
+                  <Input
+                    id={id}
+                    className="font-mono text-xs"
+                    value={r.address}
+                    onChange={(e) => setRule(i, { address: e.target.value })}
+                  />
+                )}
+              </Field>
+              <Field label={s.when}>
+                {() => (
+                  <Conditions
+                    value={r.when}
+                    onChange={(when) => setRule(i, { when })}
+                    placeholder="request.payload.orderNo"
+                  />
+                )}
+              </Field>
+            </div>
             {r.actions.map((a, j) => (
-              <div key={j} className="grid grid-cols-2 gap-3 rounded-md bg-muted/60 p-2.5">
+              <div key={j} className={cn(FIELDS, 'rounded-md bg-muted/60 p-2.5')}>
                 <Field label={s.actions}>
                   {(id) => (
                     <Select
@@ -699,7 +781,7 @@ function BehaviorForm({
                   </>
                 )}
                 {!a.mappingId && (
-                  <Field label={a.type === 'setState' ? t.common.value : t.form.payload} className="col-span-2">
+                  <Field label={a.type === 'setState' ? t.common.value : t.form.payload} className="col-span-full">
                     {(id) => (
                       <Textarea
                         id={id}
@@ -710,7 +792,7 @@ function BehaviorForm({
                   </Field>
                 )}
                 {a.type !== 'setState' && manifest.headers && (
-                  <Field label={t.form.headers} className="col-span-2">
+                  <Field label={t.form.headers} className="col-span-full">
                     {() => <KeyValues value={a.headers} onChange={(headers) => setAction(i, j, { headers })} />}
                   </Field>
                 )}
@@ -728,95 +810,98 @@ function BehaviorForm({
           </div>
         ))}
       </Section>
-      <Section
-        title={s.generators}
-        action={
-          <Button
-            size="sm"
-            onClick={() =>
-              onChange({
-                ...value,
-                generators: [
-                  ...value.generators,
-                  Generator.parse({
-                    id: newId(),
-                    name: `${s.generators} ${value.generators.length + 1}`,
-                    intervalMs: 1000,
-                  }),
-                ],
-              })
-            }
-          >
-            <Plus />
-            {s.addGenerator}
-          </Button>
-        }
-      >
-        {value.generators.map((g, i) => {
-          const set = (changes: Partial<Generator>) =>
-            onChange({ ...value, generators: value.generators.with(i, { ...g, ...changes }) });
-          return (
-            <div key={g.id} className="grid grid-cols-2 gap-3 rounded-md border bg-surface p-3">
-              <Field label={t.common.name}>
-                {(id) => <Input id={id} value={g.name} onChange={(e) => set({ name: e.target.value })} />}
-              </Field>
-              <div className="flex items-end justify-between gap-2">
-                <Field label={s.interval}>
+      <Columns>
+        <Section
+          panel
+          title={s.generators}
+          action={
+            <Button
+              size="sm"
+              onClick={() =>
+                onChange({
+                  ...value,
+                  generators: [
+                    ...value.generators,
+                    Generator.parse({
+                      id: newId(),
+                      name: `${s.generators} ${value.generators.length + 1}`,
+                      intervalMs: 1000,
+                    }),
+                  ],
+                })
+              }
+            >
+              <Plus />
+              {s.addGenerator}
+            </Button>
+          }
+        >
+          {value.generators.map((g, i) => {
+            const set = (changes: Partial<Generator>) =>
+              onChange({ ...value, generators: value.generators.with(i, { ...g, ...changes }) });
+            return (
+              <div key={g.id} className={cn(FIELDS, 'rounded-md border p-3')}>
+                <Field label={t.common.name}>
+                  {(id) => <Input id={id} value={g.name} onChange={(e) => set({ name: e.target.value })} />}
+                </Field>
+                <div className="flex items-end justify-between gap-2">
+                  <Field label={s.interval}>
+                    {(id) => (
+                      <NumberInput
+                        id={id}
+                        min={10}
+                        max={86_400_000}
+                        value={g.intervalMs}
+                        onChange={(intervalMs) => set({ intervalMs })}
+                      />
+                    )}
+                  </Field>
+                  <div className="pb-1.5">
+                    <Toggle label={t.common.enabled} checked={g.enabled} onChange={(enabled) => set({ enabled })} />
+                  </div>
+                  <Button
+                    size="icon"
+                    variant="danger"
+                    aria-label={t.common.remove}
+                    onClick={() => onChange({ ...value, generators: value.generators.toSpliced(i, 1) })}
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+                {operationSelect(g.operation, (operation) => set({ operation }))}
+                <Field label={t.form.address}>
                   {(id) => (
-                    <NumberInput
+                    <Input
                       id={id}
-                      min={10}
-                      max={86_400_000}
-                      value={g.intervalMs}
-                      onChange={(intervalMs) => set({ intervalMs })}
+                      className="font-mono text-xs"
+                      value={g.address}
+                      onChange={(e) => set({ address: e.target.value })}
                     />
                   )}
                 </Field>
-                <div className="pb-1.5">
-                  <Toggle label={t.common.enabled} checked={g.enabled} onChange={(enabled) => set({ enabled })} />
-                </div>
-                <Button
-                  size="icon"
-                  variant="danger"
-                  aria-label={t.common.remove}
-                  onClick={() => onChange({ ...value, generators: value.generators.toSpliced(i, 1) })}
-                >
-                  <Trash2 />
-                </Button>
+                <Field label={t.form.payload} className="col-span-full">
+                  {(id) => <Textarea id={id} value={g.payload} onChange={(e) => set({ payload: e.target.value })} />}
+                </Field>
               </div>
-              {operationSelect(g.operation, (operation) => set({ operation }))}
-              <Field label={t.form.address}>
-                {(id) => (
-                  <Input
-                    id={id}
-                    className="font-mono text-xs"
-                    value={g.address}
-                    onChange={(e) => set({ address: e.target.value })}
-                  />
-                )}
-              </Field>
-              <Field label={t.form.payload} className="col-span-2">
-                {(id) => <Textarea id={id} value={g.payload} onChange={(e) => set({ payload: e.target.value })} />}
-              </Field>
-            </div>
-          );
-        })}
-      </Section>
-      <Section title={s.state}>
-        <KeyValues value={value.initialState} onChange={(initialState) => onChange({ ...value, initialState })} />
-      </Section>
+            );
+          })}
+        </Section>
+        <Section panel title={s.state}>
+          <KeyValues value={value.initialState} onChange={(initialState) => onChange({ ...value, initialState })} />
+        </Section>
+      </Columns>
     </>
   );
 }
 
-function Live({ channelId }: { channelId: string }) {
+function Live({ channelIds }: { channelIds: string[] }) {
   const { t } = useLocale();
   const { data = [] } = useQuery({
     queryKey: ['live'],
     queryFn: () => call('trace.live', null),
     refetchInterval: 1000,
   });
-  const mine = data.filter((m) => m.channelId === channelId).reverse();
+  const mine = data.filter((m) => channelIds.includes(m.channelId)).reverse();
   return mine.length === 0 ? (
     <p className="text-muted-foreground">{t.systems.liveEmpty}</p>
   ) : (

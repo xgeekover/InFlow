@@ -1,3 +1,4 @@
+import type { Language } from '../shared/ipc.ts';
 import {
   Channel,
   type EntityKind,
@@ -15,6 +16,7 @@ import {
   System,
   Workflow,
 } from '../shared/model.ts';
+import { SAMPLE_EN } from './sample-en.ts';
 
 /** A working factory to start from. Everything runs on this PC except the scenario with a real Kafka and database. */
 
@@ -939,7 +941,7 @@ const scenarios = [
 ].map((s) => Scenario.parse(s));
 
 /** In the order the references need. */
-export const SAMPLE: [EntityKind, EntityOf<EntityKind>[]][] = [
+const SAMPLE: [EntityKind, EntityOf<EntityKind>[]][] = [
   ['systems', systems],
   ['schemas', schemas],
   ['channels', channels],
@@ -952,3 +954,14 @@ export const SAMPLE: [EntityKind, EntityOf<EntityKind>[]][] = [
   ['loadTests', loadTests],
   ['scenarios', scenarios],
 ];
+
+/** Names and descriptions follow the language of the app. IDs, addresses and messages are the same in both. */
+export function sample(language: Language): typeof SAMPLE {
+  const say = (v: unknown): unknown => {
+    if (typeof v === 'string') return SAMPLE_EN[v] ?? v;
+    if (Array.isArray(v)) return v.map(say);
+    if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, say(x)]));
+    return v;
+  };
+  return language === 'ko' ? SAMPLE : (say(SAMPLE) as typeof SAMPLE);
+}

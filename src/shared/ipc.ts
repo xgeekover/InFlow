@@ -88,8 +88,10 @@ export const Limits = z.object({
   metricsDays: z.number().int().min(1).max(365).default(7),
 });
 export type Limits = z.infer<typeof Limits>;
+export const Language = z.enum(['ko', 'en']);
+export type Language = z.infer<typeof Language>;
 export const Settings = z.object({
-  language: z.enum(['ko', 'en']).default('ko'),
+  language: Language.default('ko'),
   theme: z.enum(['light', 'dark', 'system']).default('dark'),
   ai: AiSettings.default(() => AiSettings.parse({})),
   limits: Limits.default(() => Limits.parse({})),
@@ -101,7 +103,7 @@ export const Settings = z.object({
 export type Settings = z.infer<typeof Settings>;
 /** Without defaults: a field that is not sent must stay as it is, not go back to its first value. */
 export const SettingsPatch = z.object({
-  language: z.enum(['ko', 'en']).optional(),
+  language: Language.optional(),
   theme: z.enum(['light', 'dark', 'system']).optional(),
   ai: AiSettings.optional(),
   limits: Limits.optional(),

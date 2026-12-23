@@ -1,13 +1,13 @@
 import { ArrowLeft, ArrowRight, Copy, Play, Plus, Square, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { Figures, LineChart } from '@/components/chart.tsx';
+import { Charts, Figures } from '@/components/chart.tsx';
 import { ConfirmRemove } from '@/components/confirm.tsx';
 import { EnvironmentSelect, useChosenEnvironment } from '@/components/environment-select.tsx';
 import { KeyValues } from '@/components/key-values.tsx';
 import { DetailHeader, ListItem, MasterDetail } from '@/components/master-detail.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Input, Textarea } from '@/components/ui/input.tsx';
-import { Badge, Empty, Field, Section, Toggle, type Tone } from '@/components/ui/misc.tsx';
+import { Badge, Columns, Empty, FIELDS, Field, PageBody, Section, Toggle, type Tone } from '@/components/ui/misc.tsx';
 import { useLocale } from '@/i18n/index.tsx';
 import { call } from '@/lib/api.ts';
 import { type Defs, useDefinitions } from '@/lib/definitions.ts';
@@ -127,9 +127,10 @@ function LineDetail({ saved }: { saved: Line }) {
           </Button>
         )}
       </DetailHeader>
-      <div className="grid gap-6 p-5">
+      <PageBody>
         {live && <LiveLine live={live} />}
         <Section
+          panel
           title={`${l.stations} ${draft.stations.length}`}
           action={
             <Button
@@ -142,16 +143,22 @@ function LineDetail({ saved }: { saved: Line }) {
             </Button>
           }
         >
-          <ol className="flex flex-wrap gap-y-3" data-testid="stations">
+          <ol className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-y-3" data-testid="stations">
             {draft.stations.map((s, i) => (
-              <li key={s.id} className="flex items-center">
+              <li key={s.id} className="flex min-w-0 items-center">
                 <StationCard
                   station={s}
                   live={live?.stations.find((x) => x.id === s.id) ?? null}
                   active={s.id === picked}
                   onClick={() => setPicked(s.id === picked ? null : s.id)}
                 />
-                {i < draft.stations.length - 1 && <ArrowRight className="mx-1 size-3.5 text-muted-foreground" />}
+                <ArrowRight
+                  aria-hidden
+                  className={cn(
+                    'mx-1 size-3.5 shrink-0 text-muted-foreground',
+                    i === draft.stations.length - 1 && 'invisible',
+                  )}
+                />
               </li>
             ))}
           </ol>
@@ -159,6 +166,7 @@ function LineDetail({ saved }: { saved: Line }) {
         </Section>
         {station ? (
           <Section
+            panel
             title={station.name}
             action={
               <div className="flex">
@@ -208,42 +216,54 @@ function LineDetail({ saved }: { saved: Line }) {
             <StationForm key={station.id} station={station} defs={defs} set={setStation} />
           </Section>
         ) : (
-          <Section title={l.properties} className="max-w-3xl">
-            <div className="grid grid-cols-2 gap-4">
-              <Field label={t.common.name}>
+          <Columns>
+            <Section panel title={l.properties}>
+              <div className={FIELDS}>
+                <Field label={t.common.name}>
+                  {(id) => (
+                    <Input id={id} value={draft.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />
+                  )}
+                </Field>
+                <TextField
+                  label={l.itemId}
+                  value={draft.itemId}
+                  maxLength={500}
+                  onChange={(itemId) => set({ itemId })}
+                />
+                <NumberField
+                  label={l.items}
+                  max={10_000_000}
+                  value={draft.items}
+                  onChange={(items) => set({ items })}
+                />
+                <NumberField
+                  label={l.speed}
+                  integer={false}
+                  min={0.1}
+                  max={100}
+                  value={draft.speed}
+                  onChange={(speed) => set({ speed })}
+                />
+                <NumberField label={l.seed} max={2_147_483_647} value={draft.seed} onChange={(seed) => set({ seed })} />
+              </div>
+              <Field label={t.common.description}>
                 {(id) => (
-                  <Input id={id} value={draft.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />
+                  <Textarea
+                    id={id}
+                    className="font-sans text-sm"
+                    maxLength={4000}
+                    value={draft.description}
+                    onChange={(e) => set({ description: e.target.value })}
+                  />
                 )}
               </Field>
-              <TextField label={l.itemId} value={draft.itemId} maxLength={500} onChange={(itemId) => set({ itemId })} />
-              <NumberField label={l.items} max={10_000_000} value={draft.items} onChange={(items) => set({ items })} />
-              <NumberField
-                label={l.speed}
-                integer={false}
-                min={0.1}
-                max={100}
-                value={draft.speed}
-                onChange={(speed) => set({ speed })}
-              />
-              <NumberField label={l.seed} max={2_147_483_647} value={draft.seed} onChange={(seed) => set({ seed })} />
-            </div>
-            <Field label={t.common.description}>
-              {(id) => (
-                <Textarea
-                  id={id}
-                  className="font-sans text-sm"
-                  maxLength={4000}
-                  value={draft.description}
-                  onChange={(e) => set({ description: e.target.value })}
-                />
-              )}
-            </Field>
-            <Section title={l.attributes}>
+            </Section>
+            <Section panel title={l.attributes}>
               <KeyValues value={draft.attributes} onChange={(attributes) => set({ attributes })} />
             </Section>
-          </Section>
+          </Columns>
         )}
-      </div>
+      </PageBody>
       <ConfirmRemove
         open={removing}
         onClose={() => setRemoving(false)}
@@ -260,7 +280,7 @@ function LiveLine({ live }: { live: LineStatus }) {
   const { t, lang } = useLocale();
   const points = useHistory(`line:${live.lineId}`, 10);
   return (
-    <div className="grid gap-4" data-testid="line-live">
+    <div className="grid gap-4 rounded-lg border bg-surface p-4" data-testid="line-live">
       <Figures
         items={[
           [
@@ -276,11 +296,7 @@ function LiveLine({ live }: { live: LineStatus }) {
         ]}
       />
       {live.lastError && <p className="text-bad text-xs">{live.lastError}</p>}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-6">
-        {['finished', 'inside', 'down'].map((k) => (
-          <LineChart key={k} points={points} metric={k} />
-        ))}
-      </div>
+      <Charts points={points} metrics={['finished', 'inside', 'down']} />
     </div>
   );
 }
@@ -311,7 +327,7 @@ function StationCard({
       onClick={onClick}
       data-testid="station"
       className={cn(
-        'grid w-36 gap-1 rounded-md border bg-surface px-2.5 py-2 text-left text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
+        'grid min-w-0 flex-1 gap-1 rounded-md border bg-surface px-2.5 py-2 text-left text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
         active && 'border-primary ring-1 ring-primary',
       )}
     >
@@ -346,7 +362,7 @@ function StationForm({ station: s, defs, set }: { station: Station; defs: Defs; 
     set({ events: s.events.map((e, i) => (i === at ? { ...e, ...changes } : e)) });
   return (
     <div className="grid gap-5" data-testid="station-form">
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-4">
+      <div className={FIELDS}>
         <Field label={t.common.name}>
           {(id) => <Input id={id} value={s.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />}
         </Field>
@@ -401,7 +417,7 @@ function StationForm({ station: s, defs, set }: { station: Station; defs: Defs; 
       >
         <p className="text-muted-foreground text-xs">{l.permitHelp}</p>
         {s.permit && (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-4">
+          <div className={FIELDS}>
             <ChannelField
               label={t.form.channel}
               value={s.permit.channelId}
@@ -469,11 +485,7 @@ function StationForm({ station: s, defs, set }: { station: Station; defs: Defs; 
         {s.events.map((e, i) => {
           const operations = defs.manifestOf(e.channelId)?.operations.filter((o) => o.actors.includes(e.actor)) ?? [];
           return (
-            <div
-              key={i}
-              className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-4 rounded-md border p-3"
-              data-testid="station-event"
-            >
+            <div key={i} className={cn(FIELDS, 'rounded-md border p-3')} data-testid="station-event">
               <PickField
                 label={l.when}
                 value={e.on}

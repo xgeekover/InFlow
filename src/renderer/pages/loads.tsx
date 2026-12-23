@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Play, Plus, Square, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
-import { Figures, LineChart } from '@/components/chart.tsx';
+import { Charts, Figures } from '@/components/chart.tsx';
 import { ConfirmRemove } from '@/components/confirm.tsx';
 import { EnvironmentSelect, useChosenEnvironment } from '@/components/environment-select.tsx';
 import { KeyValues } from '@/components/key-values.tsx';
@@ -9,7 +9,7 @@ import { DetailHeader, ListItem, MasterDetail } from '@/components/master-detail
 import { RunBadge } from '@/components/run-badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Input } from '@/components/ui/input.tsx';
-import { Badge, Empty, Field, Section, Toggle } from '@/components/ui/misc.tsx';
+import { Badge, Columns, Empty, FIELDS, Field, PageBody, Section, Toggle } from '@/components/ui/misc.tsx';
 import { NumberInput } from '@/components/ui/number.tsx';
 import { useLocale } from '@/i18n/index.tsx';
 import { call } from '@/lib/api.ts';
@@ -70,8 +70,6 @@ export function LoadsPage() {
   );
 }
 
-const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-4';
-
 function LoadDetail({ saved }: { saved: LoadTest }) {
   const { t } = useLocale();
   const l = t.loads;
@@ -118,114 +116,122 @@ function LoadDetail({ saved }: { saved: LoadTest }) {
           </Button>
         )}
       </DetailHeader>
-      <div className="grid max-w-5xl gap-6 p-5">
+      <PageBody>
         {live ? <LiveLoad live={live} /> : <LastResult id={saved.id} />}
-        <div className={GRID}>
-          <Field label={t.common.name}>
-            {(id) => <Input id={id} value={d.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />}
-          </Field>
-          <PickField
-            label={l.target}
-            value={d.target}
-            onChange={(target) => set({ target: target as 'channel' })}
-            options={[
-              { value: 'channel', label: l.targetChannel },
-              { value: 'workflow', label: l.targetWorkflow },
-            ]}
-          />
-        </div>
-        {d.target === 'channel' ? (
-          <div className="grid max-w-2xl gap-4">
-            <ChannelField
-              label={t.form.channel}
-              value={d.channelId ?? ''}
-              defs={defs}
-              onChange={(channelId) =>
-                set({ channelId, operation: firstOperation(defs, channelId), params: {}, address: '' })
-              }
-            />
-            {d.channelId && (
-              <OperationFields
-                value={{ ...d, channelId: d.channelId }}
-                defs={defs}
-                owner={d.name}
-                payloadHint={l.payloadHint}
-                set={(c) => set(c as Partial<LoadTest>)}
+        <Columns>
+          <Section panel title={t.common.basics}>
+            <div className={FIELDS}>
+              <Field label={t.common.name}>
+                {(id) => (
+                  <Input id={id} value={d.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />
+                )}
+              </Field>
+              <PickField
+                label={l.target}
+                value={d.target}
+                onChange={(target) => set({ target: target as 'channel' })}
+                options={[
+                  { value: 'channel', label: l.targetChannel },
+                  { value: 'workflow', label: l.targetWorkflow },
+                ]}
               />
+            </div>
+            {d.target === 'channel' ? (
+              <div className={FIELDS}>
+                <ChannelField
+                  label={t.form.channel}
+                  value={d.channelId ?? ''}
+                  defs={defs}
+                  onChange={(channelId) =>
+                    set({ channelId, operation: firstOperation(defs, channelId), params: {}, address: '' })
+                  }
+                />
+                {d.channelId && (
+                  <OperationFields
+                    value={{ ...d, channelId: d.channelId }}
+                    defs={defs}
+                    owner={d.name}
+                    payloadHint={l.payloadHint}
+                    set={(c) => set(c as Partial<LoadTest>)}
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="grid gap-3">
+                <PickField
+                  label={t.nav.workflow}
+                  value={d.workflowId ?? ''}
+                  placeholder={t.form.chooseWorkflow}
+                  onChange={(workflowId) => set({ workflowId })}
+                  options={workflows.map((w) => ({ value: w.id, label: w.name }))}
+                />
+                <Section title={t.form.workflowInput}>
+                  <KeyValues value={d.input} onChange={(input) => set({ input })} valuePlaceholder="{{seq}}" />
+                </Section>
+              </div>
             )}
-          </div>
-        ) : (
-          <div className="grid max-w-2xl gap-4">
-            <PickField
-              label={t.nav.workflow}
-              value={d.workflowId ?? ''}
-              placeholder={t.form.chooseWorkflow}
-              onChange={(workflowId) => set({ workflowId })}
-              options={workflows.map((w) => ({ value: w.id, label: w.name }))}
-            />
-            <Section title={t.form.workflowInput}>
-              <KeyValues value={d.input} onChange={(input) => set({ input })} valuePlaceholder="{{seq}}" />
-            </Section>
-          </div>
-        )}
-        <Stages value={d} set={set} />
-        <Section title={t.designer.engineSettings}>
-          <div className={GRID}>
-            <NumberField
-              label={l.workers}
-              min={1}
-              max={16}
-              value={d.workers}
-              onChange={(workers) => set({ workers })}
-            />
-            <NumberField
-              label={l.connections}
-              min={1}
-              max={1000}
-              value={d.connections}
-              onChange={(connections) => set({ connections })}
-            />
-            <NumberField
-              label={l.batchSize}
-              min={1}
-              max={5000}
-              value={d.batchSize}
-              onChange={(batchSize) => set({ batchSize })}
-            />
-            <NumberField
-              label={l.maxInFlight}
-              min={1}
-              max={100_000}
-              value={d.maxInFlight}
-              onChange={(maxInFlight) => set({ maxInFlight })}
-            />
-          </div>
-        </Section>
-        {d.target === 'channel' && <Measure value={d} defs={defs} set={set} />}
-        <Section title={l.limits}>
-          <div className={GRID}>
-            {(
-              [
-                ['minRate', 1e9, false],
-                ['maxP95Ms', 1e9, false],
-                ['maxP99Ms', 1e9, false],
-                ['maxErrorRate', 1, false],
-                ['maxLost', 1e9, true],
-                ['maxDuplicates', 1e9, true],
-              ] as const
-            ).map(([k, max, integer]) => (
+          </Section>
+          <Stages value={d} set={set} />
+        </Columns>
+        <Columns>
+          <Section panel title={t.designer.engineSettings}>
+            <div className={FIELDS}>
               <NumberField
-                key={k}
-                label={l[k]}
-                max={max}
-                integer={integer}
-                value={d.limits[k]}
-                onChange={(v) => set({ limits: { ...d.limits, [k]: v } })}
+                label={l.workers}
+                min={1}
+                max={16}
+                value={d.workers}
+                onChange={(workers) => set({ workers })}
               />
-            ))}
-          </div>
-        </Section>
-      </div>
+              <NumberField
+                label={l.connections}
+                min={1}
+                max={1000}
+                value={d.connections}
+                onChange={(connections) => set({ connections })}
+              />
+              <NumberField
+                label={l.batchSize}
+                min={1}
+                max={5000}
+                value={d.batchSize}
+                onChange={(batchSize) => set({ batchSize })}
+              />
+              <NumberField
+                label={l.maxInFlight}
+                min={1}
+                max={100_000}
+                value={d.maxInFlight}
+                onChange={(maxInFlight) => set({ maxInFlight })}
+              />
+            </div>
+          </Section>
+          <Section panel title={l.limits}>
+            <div className={FIELDS}>
+              {(
+                [
+                  ['minRate', 1e9, false],
+                  ['maxP95Ms', 1e9, false],
+                  ['maxP99Ms', 1e9, false],
+                  ['maxErrorRate', 1, false],
+                  ['maxLost', 1e9, true],
+                  ['maxDuplicates', 1e9, true],
+                ] as const
+              ).map(([k, max, integer]) => (
+                <NumberField
+                  key={k}
+                  label={l[k]}
+                  max={max}
+                  integer={integer}
+                  value={d.limits[k]}
+                  onChange={(v) => set({ limits: { ...d.limits, [k]: v } })}
+                />
+              ))}
+            </div>
+          </Section>
+        </Columns>
+        {d.target === 'channel' && <Measure value={d} defs={defs} set={set} />}
+      </PageBody>
       <ConfirmRemove
         open={removing}
         onClose={() => setRemoving(false)}
@@ -256,6 +262,7 @@ function Stages({ value: d, set }: { value: LoadTest; set: (c: Partial<LoadTest>
   const top = Math.max(1, ...points.map((p) => p.y));
   return (
     <Section
+      panel
       title={l.stages}
       action={
         <Button
@@ -269,7 +276,7 @@ function Stages({ value: d, set }: { value: LoadTest; set: (c: Partial<LoadTest>
         </Button>
       }
     >
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-5">
         <div className="grid content-start gap-1.5">
           <NumberField
             label={l.startRate}
@@ -278,7 +285,7 @@ function Stages({ value: d, set }: { value: LoadTest; set: (c: Partial<LoadTest>
             value={d.startRate}
             onChange={(startRate) => set({ startRate })}
           />
-          <div className="grid grid-cols-[1fr_1fr_2rem] gap-1.5 pt-2 font-medium text-muted-foreground text-xs">
+          <div className="grid grid-cols-[1fr_1fr_2rem] items-end gap-1.5 pt-2 font-medium text-muted-foreground text-xs">
             <span>{l.seconds}</span>
             <span>{l.rate}</span>
           </div>
@@ -311,7 +318,7 @@ function Stages({ value: d, set }: { value: LoadTest; set: (c: Partial<LoadTest>
           ))}
         </div>
         <figure className="grid content-start gap-1">
-          <figcaption className="flex justify-between text-muted-foreground text-xs">
+          <figcaption className="flex flex-wrap justify-between gap-x-3 text-muted-foreground text-xs">
             <span>{l.plan}</span>
             <span className="tabular-nums">
               {duration(seconds * 1000)} · {l.planned} {Math.round(total).toLocaleString(lang)}
@@ -323,7 +330,7 @@ function Stages({ value: d, set }: { value: LoadTest; set: (c: Partial<LoadTest>
               preserveAspectRatio="none"
               role="img"
               aria-label={l.plan}
-              className="h-24 w-full overflow-visible"
+              className="h-(--chart-height) w-full overflow-visible"
             >
               {[8, 52, 96].map((y) => (
                 <line key={y} x1={0} x2={400} y1={y} y2={y} stroke="var(--border)" vectorEffect="non-scaling-stroke" />
@@ -353,6 +360,7 @@ function Measure({ value: d, defs, set }: { value: LoadTest; defs: Defs; set: (c
   const change = (changes: object) => set({ measure: { ...m!, ...changes } });
   return (
     <Section
+      panel
       title={l.measure}
       action={
         <Toggle
@@ -369,7 +377,7 @@ function Measure({ value: d, defs, set }: { value: LoadTest; defs: Defs; set: (c
     >
       <p className="text-muted-foreground text-xs">{l.measureHelp}</p>
       {m && (
-        <div className={GRID}>
+        <div className={FIELDS}>
           <ChannelField
             label={t.form.channel}
             value={m.channelId}
@@ -392,9 +400,9 @@ function LiveLoad({ live }: { live: LoadStatus }) {
   const f = live.figures;
   const part = Math.min(1, (f.seconds * 1000) / live.durationMs);
   return (
-    <div className="grid gap-4" data-testid="load-live">
+    <div className="grid gap-4 rounded-lg border bg-surface p-4" data-testid="load-live">
       <div className="grid gap-1">
-        <div className="flex justify-between text-muted-foreground text-xs tabular-nums">
+        <div className="flex flex-wrap justify-between gap-x-3 text-muted-foreground text-xs tabular-nums">
           <span>{live.finishing ? t.loads.finishing : t.monitor.active}</span>
           <span>
             {duration(f.seconds * 1000)} / {duration(live.durationMs)}
@@ -409,11 +417,7 @@ function LiveLoad({ live }: { live: LoadStatus }) {
           ['sent', 'ok', 'failed', 'rate', 'p95', 'p99', 'inFlight', 'behindMs', 'received', 'e2eP99'] as const
         ).map((k) => [metricLabel(k, lang), metricValue(k, f[k]), k === 'failed' && f[k] > 0 ? 'bad' : undefined])}
       />
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-6">
-        {['perSecond', 'p95', 'p99', 'inFlight'].map((k) => (
-          <LineChart key={k} points={points} metric={k} />
-        ))}
-      </div>
+      <Charts points={points} metrics={['perSecond', 'p95', 'p99', 'inFlight']} />
       {live.errors.length > 0 && (
         <ul className="grid gap-1 text-bad text-xs">
           {live.errors.map((e) => (
@@ -453,8 +457,9 @@ function LastResult({ id }: { id: string }) {
   const m = run.summary?.metrics ?? {};
   return (
     <Section
+      panel
       title={
-        <span className="flex items-center gap-2">
+        <span className="flex flex-wrap items-center gap-x-2">
           {t.loads.lastResult} <RunBadge status={run.status} />
           <span className="font-normal text-muted-foreground text-xs">
             {new Date(run.startedAt).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'medium' })}

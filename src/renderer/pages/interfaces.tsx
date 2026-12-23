@@ -8,7 +8,7 @@ import { KeyValues } from '@/components/key-values.tsx';
 import { DetailHeader, ListItem, MasterDetail } from '@/components/master-detail.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Input, Textarea } from '@/components/ui/input.tsx';
-import { Badge, Empty, Field, Section, TabPanel, Tabs } from '@/components/ui/misc.tsx';
+import { Badge, Columns, Empty, FIELDS, Field, PageBody, Section, TabPanel, Tabs } from '@/components/ui/misc.tsx';
 import { NumberInput } from '@/components/ui/number.tsx';
 import { Select } from '@/components/ui/select.tsx';
 import { useLocale } from '@/i18n/index.tsx';
@@ -39,7 +39,7 @@ export function InterfacesPage() {
   const [kind, setKind] = useState<Kind>('interfaces');
   const [picked, setPicked] = useState<Partial<Record<Kind, string>>>({});
   const items: { id: string; name: string }[] = defs[kind];
-  const current = items.find((i) => i.id === picked[kind]);
+  const current = items.find((i) => i.id === picked[kind]) ?? items[0];
   const select = (id: string) => leave(() => setPicked((p) => ({ ...p, [kind]: id })));
   const channel = defs.channels[0];
 
@@ -144,7 +144,7 @@ function Frame<T extends { id: string; name: string }>({
           {t.common.save}
         </Button>
       </DetailHeader>
-      <div className="grid gap-5 p-5">{children}</div>
+      <PageBody>{children}</PageBody>
       <ConfirmRemove open={removing} onClose={() => setRemoving(false)} kind={kind} id={saved.id} name={saved.name} />
     </>
   );
@@ -162,129 +162,143 @@ function InterfaceForm({ saved, defs }: { saved: InterfaceDef; defs: Defs }) {
   const schemas = [{ value: '', label: t.common.none }, ...defs.schemas.map((s) => ({ value: s.id, label: s.name }))];
   return (
     <Frame kind="interfaces" saved={saved} draft={draft} dirty={dirty}>
-      <div className="grid max-w-3xl grid-cols-2 gap-4">
-        <Field label={t.common.name}>
-          {(id) => <Input id={id} value={draft.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />}
-        </Field>
-        <Field label={t.common.description}>
-          {(id) => (
-            <Input
-              id={id}
-              value={draft.description}
-              maxLength={2000}
-              onChange={(e) => set({ description: e.target.value })}
-            />
-          )}
-        </Field>
-        <Field label={i.source}>
-          {(id) => (
-            <Select
-              id={id}
-              value={draft.sourceSystemId}
-              onChange={(sourceSystemId) => set({ sourceSystemId })}
-              options={systems}
-            />
-          )}
-        </Field>
-        <Field label={i.target}>
-          {(id) => (
-            <Select
-              id={id}
-              value={draft.targetSystemId}
-              onChange={(targetSystemId) => set({ targetSystemId })}
-              options={systems}
-            />
-          )}
-        </Field>
-        <Field label={t.form.channel}>
-          {(id) => (
-            <Select
-              id={id}
-              value={draft.channelId}
-              onChange={(channelId) => {
-                const next = defs.manifestOf(channelId);
-                set({
-                  channelId,
-                  ...(next === manifest ? {} : { operation: next?.operations[0]?.name ?? '', params: {}, address: '' }),
-                });
-              }}
-              options={defs.channelOptions}
-            />
-          )}
-        </Field>
-        {manifest && (
-          <Field label={t.form.operation}>
+      <Section panel title={t.common.basics}>
+        <div className={FIELDS}>
+          <Field label={t.common.name}>
             {(id) => (
-              <Select
-                id={id}
-                value={draft.operation}
-                onChange={(operation) => set({ operation })}
-                options={manifest.operations.map((o) => ({ value: o.name, label: o.label[lang] }))}
-              />
+              <Input id={id} value={draft.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />
             )}
           </Field>
-        )}
-        {op?.addressLabel && (
-          <Field label={op.addressLabel[lang]}>
+          <Field label={t.common.description}>
             {(id) => (
               <Input
                 id={id}
-                className="font-mono text-xs"
-                placeholder={op.addressPlaceholder}
-                value={draft.address}
-                onChange={(e) => set({ address: e.target.value })}
+                value={draft.description}
+                maxLength={2000}
+                onChange={(e) => set({ description: e.target.value })}
               />
             )}
           </Field>
-        )}
-        {op && op.params.length > 0 && (
-          <div className="col-span-2">
-            <ConfigForm
-              fields={op.params}
-              value={draft.params}
-              onChange={(params) => set({ params })}
-              owner={draft.name}
-            />
-          </div>
-        )}
-        <Field label={i.requestSchema}>
-          {(id) => (
-            <Select
-              id={id}
-              value={draft.requestSchemaId ?? ''}
-              onChange={(v) =>
-                set({
-                  requestSchemaId: v || null,
-                  ...(v && !draft.payload ? { payload: defs.schemas.find((s) => s.id === v)?.sample ?? '' } : {}),
-                })
-              }
-              options={schemas}
-            />
-          )}
-        </Field>
-        <Field label={i.responseSchema}>
-          {(id) => (
-            <Select
-              id={id}
-              value={draft.responseSchemaId ?? ''}
-              onChange={(v) => set({ responseSchemaId: v || null })}
-              options={schemas}
-            />
-          )}
-        </Field>
-        {op?.hasPayload && (
-          <Field label={t.form.payload} hint={t.form.payloadHint} className="col-span-2">
+          <Field label={i.source}>
             {(id) => (
-              <Textarea id={id} rows={8} value={draft.payload} onChange={(e) => set({ payload: e.target.value })} />
+              <Select
+                id={id}
+                value={draft.sourceSystemId}
+                onChange={(sourceSystemId) => set({ sourceSystemId })}
+                options={systems}
+              />
             )}
           </Field>
-        )}
-        {manifest?.headers && (
-          <Field label={t.form.headers} className="col-span-2">
-            {() => <KeyValues value={draft.headers} onChange={(headers) => set({ headers })} />}
+          <Field label={i.target}>
+            {(id) => (
+              <Select
+                id={id}
+                value={draft.targetSystemId}
+                onChange={(targetSystemId) => set({ targetSystemId })}
+                options={systems}
+              />
+            )}
           </Field>
-        )}
-      </div>
+          <Field label={t.form.channel}>
+            {(id) => (
+              <Select
+                id={id}
+                value={draft.channelId}
+                onChange={(channelId) => {
+                  const next = defs.manifestOf(channelId);
+                  set({
+                    channelId,
+                    ...(next === manifest
+                      ? {}
+                      : { operation: next?.operations[0]?.name ?? '', params: {}, address: '' }),
+                  });
+                }}
+                options={defs.channelOptions}
+              />
+            )}
+          </Field>
+          {manifest && (
+            <Field label={t.form.operation}>
+              {(id) => (
+                <Select
+                  id={id}
+                  value={draft.operation}
+                  onChange={(operation) => set({ operation })}
+                  options={manifest.operations.map((o) => ({ value: o.name, label: o.label[lang] }))}
+                />
+              )}
+            </Field>
+          )}
+          {op?.addressLabel && (
+            <Field label={op.addressLabel[lang]}>
+              {(id) => (
+                <Input
+                  id={id}
+                  className="font-mono text-xs"
+                  placeholder={op.addressPlaceholder}
+                  value={draft.address}
+                  onChange={(e) => set({ address: e.target.value })}
+                />
+              )}
+            </Field>
+          )}
+          {op && op.params.length > 0 && (
+            <div className={op.params.length > 1 ? 'col-span-full' : undefined}>
+              <ConfigForm
+                fields={op.params}
+                value={draft.params}
+                onChange={(params) => set({ params })}
+                owner={draft.name}
+              />
+            </div>
+          )}
+          <Field label={i.requestSchema}>
+            {(id) => (
+              <Select
+                id={id}
+                value={draft.requestSchemaId ?? ''}
+                onChange={(v) =>
+                  set({
+                    requestSchemaId: v || null,
+                    ...(v && !draft.payload ? { payload: defs.schemas.find((s) => s.id === v)?.sample ?? '' } : {}),
+                  })
+                }
+                options={schemas}
+              />
+            )}
+          </Field>
+          <Field label={i.responseSchema}>
+            {(id) => (
+              <Select
+                id={id}
+                value={draft.responseSchemaId ?? ''}
+                onChange={(v) => set({ responseSchemaId: v || null })}
+                options={schemas}
+              />
+            )}
+          </Field>
+        </div>
+      </Section>
+      {(op?.hasPayload || manifest?.headers) && (
+        <Columns className={op?.hasPayload && manifest?.headers ? undefined : '@4xl:grid-cols-[minmax(0,1fr)]'}>
+          {op?.hasPayload && (
+            <Section panel title={t.form.payload}>
+              <Textarea
+                aria-label={t.form.payload}
+                rows={12}
+                value={draft.payload}
+                onChange={(e) => set({ payload: e.target.value })}
+              />
+              <p className="text-muted-foreground text-xs">{t.form.payloadHint}</p>
+            </Section>
+          )}
+          {manifest?.headers && (
+            <Section panel title={t.form.headers}>
+              <KeyValues value={draft.headers} onChange={(headers) => set({ headers })} />
+            </Section>
+          )}
+        </Columns>
+      )}
     </Frame>
   );
 }
@@ -308,35 +322,40 @@ function SchemaForm({ saved }: { saved: MessageSchema }) {
   const inferred = fieldsFromSample(draft.sample);
   return (
     <Frame kind="schemas" saved={saved} draft={draft} dirty={dirty}>
-      <div className="grid max-w-3xl grid-cols-3 gap-4">
-        <Field label={t.common.name}>
-          {(id) => <Input id={id} value={draft.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />}
-        </Field>
-        <Field label={i.format}>
-          {(id) => (
-            <Select
-              id={id}
-              value={draft.format}
-              onChange={(format) => set({ format: format as 'json' })}
-              options={(['json', 'fixed', 'delimited', 'text'] as const).map((f) => ({ value: f, label: i[f] }))}
-            />
-          )}
-        </Field>
-        {draft.format === 'delimited' && (
-          <Field label={i.delimiter}>
+      <Section panel title={t.common.basics}>
+        <div className={FIELDS}>
+          <Field label={t.common.name}>
             {(id) => (
-              <Input
+              <Input id={id} value={draft.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />
+            )}
+          </Field>
+          <Field label={i.format}>
+            {(id) => (
+              <Select
                 id={id}
-                className="font-mono"
-                value={draft.delimiter}
-                maxLength={5}
-                onChange={(e) => set({ delimiter: e.target.value })}
+                value={draft.format}
+                onChange={(format) => set({ format: format as 'json' })}
+                options={(['json', 'fixed', 'delimited', 'text'] as const).map((f) => ({ value: f, label: i[f] }))}
               />
             )}
           </Field>
-        )}
-      </div>
+          {draft.format === 'delimited' && (
+            <Field label={i.delimiter}>
+              {(id) => (
+                <Input
+                  id={id}
+                  className="font-mono"
+                  value={draft.delimiter}
+                  maxLength={5}
+                  onChange={(e) => set({ delimiter: e.target.value })}
+                />
+              )}
+            </Field>
+          )}
+        </div>
+      </Section>
       <Section
+        panel
         title={`${i.fields} ${draft.fields.length}`}
         action={
           <div className="flex gap-1">
@@ -367,7 +386,7 @@ function SchemaForm({ saved }: { saved: MessageSchema }) {
         }
       >
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[56rem] text-sm">
+          <table className="w-full min-w-[46rem] text-sm">
             <thead className="text-left text-muted-foreground text-xs">
               <tr>
                 {[
@@ -391,7 +410,7 @@ function SchemaForm({ saved }: { saved: MessageSchema }) {
             <tbody>
               {draft.fields.map((f, at) => (
                 <tr key={at} className="[&>td]:p-1">
-                  <td className="w-52">
+                  <td className="w-44">
                     <Input
                       aria-label={i.path}
                       className="font-mono text-xs"
@@ -399,7 +418,7 @@ function SchemaForm({ saved }: { saved: MessageSchema }) {
                       onChange={(e) => setField(at, { path: e.target.value })}
                     />
                   </td>
-                  <td className="w-28">
+                  <td className="w-26">
                     <Select
                       aria-label={i.type}
                       value={f.type}
@@ -495,14 +514,17 @@ function SchemaForm({ saved }: { saved: MessageSchema }) {
           </table>
         </div>
       </Section>
-      <div className="grid grid-cols-2 gap-5">
-        <Field label={i.sample}>
-          {(id) => (
-            <Textarea id={id} rows={10} value={draft.sample} onChange={(e) => set({ sample: e.target.value })} />
-          )}
-        </Field>
+      <Columns>
+        <Section panel title={i.sample}>
+          <Textarea
+            aria-label={i.sample}
+            rows={12}
+            value={draft.sample}
+            onChange={(e) => set({ sample: e.target.value })}
+          />
+        </Section>
         <Preview result={draft.sample.trim() ? preview : undefined} />
-      </div>
+      </Columns>
     </Frame>
   );
 }
@@ -510,24 +532,28 @@ function SchemaForm({ saved }: { saved: MessageSchema }) {
 function Preview({ result }: { result: PreviewResult | undefined }) {
   const { t } = useLocale();
   return (
-    <div className="grid content-start gap-2" data-testid="preview">
-      <div className="flex items-center gap-2 font-medium text-muted-foreground text-xs">
-        {t.interfaces.preview}
-        {result && (
+    <Section
+      panel
+      title={t.interfaces.preview}
+      action={
+        result && (
           <Badge tone={result.problems.length > 0 ? 'bad' : 'ok'}>
             {result.problems.length > 0 ? `${t.interfaces.problems} ${result.problems.length}` : t.interfaces.ok}
           </Badge>
+        )
+      }
+    >
+      <div className="grid gap-2" data-testid="preview">
+        {result?.output && <JsonView value={result.output} />}
+        {result && result.problems.length > 0 && (
+          <ul className="grid gap-1 text-bad text-xs">
+            {result.problems.slice(0, 20).map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
         )}
       </div>
-      {result?.output && <JsonView value={result.output} />}
-      {result && result.problems.length > 0 && (
-        <ul className="grid gap-1 text-bad text-xs">
-          {result.problems.slice(0, 20).map((p) => (
-            <li key={p}>{p}</li>
-          ))}
-        </ul>
-      )}
-    </div>
+    </Section>
   );
 }
 
@@ -569,32 +595,37 @@ function MappingForm({ saved, defs }: { saved: Mapping; defs: Defs }) {
   };
   return (
     <Frame kind="mappings" saved={saved} draft={draft} dirty={dirty}>
-      <div className="grid max-w-3xl grid-cols-3 gap-4">
-        <Field label={t.common.name}>
-          {(id) => <Input id={id} value={draft.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />}
-        </Field>
-        <Field label={t.form.from}>
-          {(id) => (
-            <Select
-              id={id}
-              value={draft.sourceSchemaId ?? ''}
-              onChange={(v) => set({ sourceSchemaId: v || null })}
-              options={schemas}
-            />
-          )}
-        </Field>
-        <Field label={t.form.to}>
-          {(id) => (
-            <Select
-              id={id}
-              value={draft.targetSchemaId ?? ''}
-              onChange={(v) => set({ targetSchemaId: v || null })}
-              options={schemas}
-            />
-          )}
-        </Field>
-      </div>
+      <Section panel title={t.common.basics}>
+        <div className={FIELDS}>
+          <Field label={t.common.name}>
+            {(id) => (
+              <Input id={id} value={draft.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />
+            )}
+          </Field>
+          <Field label={t.form.from}>
+            {(id) => (
+              <Select
+                id={id}
+                value={draft.sourceSchemaId ?? ''}
+                onChange={(v) => set({ sourceSchemaId: v || null })}
+                options={schemas}
+              />
+            )}
+          </Field>
+          <Field label={t.form.to}>
+            {(id) => (
+              <Select
+                id={id}
+                value={draft.targetSchemaId ?? ''}
+                onChange={(v) => set({ targetSchemaId: v || null })}
+                options={schemas}
+              />
+            )}
+          </Field>
+        </div>
+      </Section>
       <Section
+        panel
         title={i.rules}
         action={
           <div className="flex gap-1">
@@ -623,7 +654,7 @@ function MappingForm({ saved, defs }: { saved: Mapping; defs: Defs }) {
             <option key={f.path} value={f.path} />
           ))}
         </datalist>
-        <div className="grid grid-cols-[1.4fr_1fr_1fr_1.4fr_auto] gap-1.5">
+        <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)_auto] gap-1.5">
           <span className="text-muted-foreground text-xs">{i.sourcePath}</span>
           <span className="text-muted-foreground text-xs">{i.transform}</span>
           <span className="text-muted-foreground text-xs">{i.arg}</span>
@@ -670,12 +701,12 @@ function MappingForm({ saved, defs }: { saved: Mapping; defs: Defs }) {
           ))}
         </div>
       </Section>
-      <div className="grid grid-cols-2 gap-5">
-        <Field label={i.sample}>
-          {(id) => <Textarea id={id} rows={10} value={input} onChange={(e) => setTyped(e.target.value)} />}
-        </Field>
+      <Columns>
+        <Section panel title={i.sample}>
+          <Textarea aria-label={i.sample} rows={12} value={input} onChange={(e) => setTyped(e.target.value)} />
+        </Section>
         <Preview result={input.trim() && complete ? preview : undefined} />
-      </div>
+      </Columns>
     </Frame>
   );
 }

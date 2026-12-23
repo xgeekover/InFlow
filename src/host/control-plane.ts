@@ -6,7 +6,16 @@ import type { AdapterManifest, Config } from '../core/port.ts';
 import { encodeWithSchema, validateMessage } from '../core/schema.ts';
 import { untilAborted } from '../engine/abort.ts';
 import { NO_SERVICES, type Services } from '../engine/services.ts';
-import type { EventName, Events, ProcessView, RequestName, Responses, RunSnapshot, Settings } from '../shared/ipc.ts';
+import type {
+  EventName,
+  Events,
+  Language,
+  ProcessView,
+  RequestName,
+  Responses,
+  RunSnapshot,
+  Settings,
+} from '../shared/ipc.ts';
 import {
   type Channel,
   type Definitions,
@@ -37,7 +46,7 @@ import { Monitor } from './monitor.ts';
 import { Plugins } from './plugins.ts';
 import { writeReport } from './report/writer.ts';
 import { maskedTrace } from './run-session.ts';
-import { SAMPLE } from './sample.ts';
+import { sample } from './sample.ts';
 import { ScenarioRuns } from './scenarios.ts';
 import { nextTimes, Schedules } from './schedules.ts';
 import { openStateCipher, STATE_KEY } from './state-key.ts';
@@ -77,6 +86,8 @@ export interface ControlPlaneDeps {
   /** Where the Workers for scenarios and workflows are started. In this process when left out. */
   spawn?: Spawn;
   dataDir: string;
+  /** For the first start with new data. Later only the user changes the language. */
+  firstLanguage?: Language | null;
 }
 
 type HostRequest = Exclude<
@@ -201,6 +212,7 @@ export class ControlPlane {
     const { storage, dataDir } = this.deps;
     mkdirSync(dataDir, { recursive: true });
     await this.ctx.loadSettings();
+    if (this.deps.firstLanguage) await this.ctx.saveSettings({ language: this.deps.firstLanguage });
     await this.plugins.start();
     await storage.abortStaleRuns();
     const cipher = await openStateCipher(dataDir, {
@@ -572,9 +584,10 @@ export class ControlPlane {
       return { flow, issues: this.check(type, flow, defs, null, await this.startable()) };
     },
     'sample.install': async () => {
-      for (const [kind, items] of SAMPLE) for (const item of items) await this.deps.storage.save(kind, item as never);
+      const all = sample(this.ctx.settings.language);
+      for (const [kind, items] of all) for (const item of items) await this.deps.storage.save(kind, item as never);
       await this.changed('workflows');
-      return { scenarioIds: SAMPLE.find(([k]) => k === 'scenarios')![1].map((s) => s.id) };
+      return { scenarioIds: all.find(([k]) => k === 'scenarios')![1].map((s) => s.id) };
     },
   };
 

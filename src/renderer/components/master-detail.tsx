@@ -14,11 +14,13 @@ export function MasterDetail({
   children: ReactNode;
 }) {
   return (
-    <div className="grid h-full grid-cols-[17rem_1fr]">
+    <div className="grid h-full grid-cols-[clamp(13rem,18vw,20rem)_minmax(0,1fr)]">
       <aside className="flex min-h-0 flex-col border-r bg-surface">
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b pr-2 pl-4">
-          <h2 className="font-semibold">{title}</h2>
-          <div className="flex">{actions}</div>
+          <h2 className="min-w-0 truncate font-semibold" title={title}>
+            {title}
+          </h2>
+          <div className="flex shrink-0">{actions}</div>
         </div>
         <div className="min-h-0 flex-1 overflow-auto p-2">{list}</div>
       </aside>
@@ -70,12 +72,12 @@ export function DetailHeader({
   children: ReactNode;
 }) {
   return (
-    <div className="sticky top-0 z-10 flex h-12 items-center gap-3 border-b bg-background/95 px-5">
-      <div className="flex min-w-0 flex-1 items-center gap-2 font-semibold">
-        <span className="truncate">{title}</span>
-        {dirty && <span className="font-normal text-warn text-xs">{unsavedLabel}</span>}
+    <div className="sticky top-0 z-10 flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1.5 border-b bg-background/95 px-4 py-1.5">
+      <div className="flex min-w-0 flex-[1_1_12rem] items-center gap-2 font-semibold">
+        <span className="min-w-0 truncate">{title}</span>
+        {dirty && <span className="shrink-0 whitespace-nowrap font-normal text-warn text-xs">{unsavedLabel}</span>}
       </div>
-      <div className="flex shrink-0 gap-2">{children}</div>
+      <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">{children}</div>
     </div>
   );
 }

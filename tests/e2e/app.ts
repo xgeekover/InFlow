@@ -9,8 +9,10 @@ const root = resolve(import.meta.dirname, '../..');
 export async function launch(
   dataDir: string | null,
   env: Record<string, string> = {},
+  /** The language of the PC, which decides the language of a first start. */
+  language = 'ko',
 ): Promise<{ app: ElectronApplication; page: Page; problems: string[] }> {
-  const args = [root, ...(dataDir ? [`--data-dir=${dataDir}`] : [])];
+  const args = [`--lang=${language}`, root, ...(dataDir ? [`--data-dir=${dataDir}`] : [])];
   // Containers and CI have no user namespaces for Chromium's sandbox.
   if (process.platform === 'linux') args.unshift('--no-sandbox');
   const app = await electron.launch({

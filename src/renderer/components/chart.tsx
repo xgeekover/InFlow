@@ -62,7 +62,7 @@ export function LineChart({
         </span>
       </figcaption>
       {points.length < 2 ? (
-        <div className="grid h-24 place-items-center rounded bg-muted/50 text-muted-foreground text-xs">
+        <div className="grid h-(--chart-height) place-items-center rounded bg-muted/50 text-muted-foreground text-xs">
           {t.monitor.noCurve}
         </div>
       ) : (
@@ -87,7 +87,7 @@ export function LineChart({
             viewBox={`0 0 ${W} ${H}`}
             preserveAspectRatio="none"
             aria-hidden="true"
-            className="h-24 w-full overflow-visible"
+            className="h-(--chart-height) w-full overflow-visible"
             onPointerMove={(e) => pick(e.clientX)}
             onPointerLeave={() => setAt(null)}
           >
@@ -129,6 +129,27 @@ export function LineChart({
   );
 }
 
+/** How many charts stand side by side, so that the rows are full at every width. */
+const ROWS: Record<number, string> = {
+  3: '@2xl:grid-cols-3',
+  4: '@xl:grid-cols-2 @6xl:grid-cols-4',
+  // Three and two, until all five fit.
+  5: '@2xl:grid-cols-6 @2xl:@max-7xl:[&>*]:col-span-2 @2xl:@max-7xl:[&>:nth-child(n+4)]:col-span-3 @7xl:grid-cols-5',
+  6: '@xl:grid-cols-2 @4xl:grid-cols-3 @[110rem]:grid-cols-6',
+};
+/** The same span of time for several measures. */
+export function Charts({ points, metrics, testId }: { points: MetricPoint[]; metrics: string[]; testId?: string }) {
+  return (
+    <div className="@container" data-testid={testId}>
+      <div data-full-rows className={cn('grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-5', ROWS[metrics.length])}>
+        {metrics.map((k) => (
+          <LineChart key={k} points={points} metric={k} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Small numbers side by side: what it is, and how much. */
 export function Figures({
   items,
@@ -138,7 +159,7 @@ export function Figures({
   className?: string;
 }) {
   return (
-    <dl className={cn('flex flex-wrap gap-x-8 gap-y-3', className)}>
+    <dl className={cn('grid grid-cols-[repeat(auto-fit,minmax(7rem,1fr))] gap-x-4 gap-y-3', className)}>
       {items.map(([k, v, tone]) => (
         <div key={k}>
           <dt className="text-muted-foreground text-xs">{k}</dt>

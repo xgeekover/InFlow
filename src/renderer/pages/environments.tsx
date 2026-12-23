@@ -5,7 +5,7 @@ import { KeyValues } from '@/components/key-values.tsx';
 import { DetailHeader, ListItem, MasterDetail } from '@/components/master-detail.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Input } from '@/components/ui/input.tsx';
-import { Badge, Empty, Field, Section } from '@/components/ui/misc.tsx';
+import { Badge, Columns, Empty, Field, PageBody, Section } from '@/components/ui/misc.tsx';
 import { useLocale } from '@/i18n/index.tsx';
 import { type Defs, useDefinitions } from '@/lib/definitions.ts';
 import { useDraft } from '@/lib/draft.ts';
@@ -79,19 +79,23 @@ function EnvironmentForm({ saved, defs }: { saved: Environment; defs: Defs }) {
           {t.common.save}
         </Button>
       </DetailHeader>
-      <div className="grid max-w-3xl gap-5 p-5">
-        <Field label={t.common.name}>
-          {(id) => (
-            <Input
-              id={id}
-              value={draft.name}
-              maxLength={120}
-              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-            />
-          )}
-        </Field>
-        <Section title={t.environments.mode}>
-          <div role="radiogroup" aria-label={t.environments.mode} className="grid grid-cols-3 gap-2">
+      <PageBody>
+        <Section panel title={t.common.basics}>
+          <Field label={t.common.name}>
+            {(id) => (
+              <Input
+                id={id}
+                value={draft.name}
+                maxLength={120}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              />
+            )}
+          </Field>
+          <div
+            role="radiogroup"
+            aria-label={t.environments.mode}
+            className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-2"
+          >
             {MODES.map((m) => (
               // biome-ignore lint/a11y/useSemanticElements: a card with two lines of text, announced as a radio button
               <button
@@ -111,55 +115,64 @@ function EnvironmentForm({ saved, defs }: { saved: Environment; defs: Defs }) {
             ))}
           </div>
         </Section>
-        <Section title={t.environments.bindings}>
-          {defs.systems.length === 0 && <p className="text-muted-foreground text-sm">{t.environments.noSystems}</p>}
-          <div className="grid gap-1">
-            {defs.systems.map((s) => {
-              const binding = bindingOf(draft, s.id);
-              const channels = defs.channels.filter((c) => c.systemId === s.id);
-              const missing = channels.filter((c) => !(binding === 'real' ? c.realConfig : c.virtualConfig));
-              return (
-                <div key={s.id} className="flex items-center gap-3 rounded-md border bg-surface px-3 py-2">
-                  <div className="min-w-0 flex-1">
-                    <span className="font-medium">{s.name}</span>{' '}
-                    <span className="text-muted-foreground text-xs">{channels.map((c) => c.name).join(', ')}</span>
-                    {missing.length > 0 && (
-                      <p className="text-warn text-xs">
-                        {missing.map((c) => c.name).join(', ')}:{' '}
-                        {binding === 'real' ? t.systems.noReal : t.systems.noVirtual}
-                      </p>
-                    )}
+        <Columns>
+          <Section panel title={t.environments.bindings}>
+            {defs.systems.length === 0 && <p className="text-muted-foreground text-sm">{t.environments.noSystems}</p>}
+            <div className="grid gap-1">
+              {defs.systems.map((s) => {
+                const binding = bindingOf(draft, s.id);
+                const channels = defs.channels.filter((c) => c.systemId === s.id);
+                const missing = channels.filter((c) => !(binding === 'real' ? c.realConfig : c.virtualConfig));
+                return (
+                  <div
+                    key={s.id}
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border bg-surface px-3 py-2"
+                  >
+                    <div className="min-w-0 flex-[1_1_10rem]">
+                      <span className="font-medium">{s.name}</span>{' '}
+                      <span className="text-muted-foreground text-xs">{channels.map((c) => c.name).join(', ')}</span>
+                      {missing.length > 0 && (
+                        <p className="text-warn text-xs">
+                          {missing.map((c) => c.name).join(', ')}:{' '}
+                          {binding === 'real' ? t.systems.noReal : t.systems.noVirtual}
+                        </p>
+                      )}
+                    </div>
+                    <div
+                      role="radiogroup"
+                      aria-label={s.name}
+                      className="flex shrink-0 overflow-hidden rounded-md border"
+                    >
+                      {(['real', 'virtual'] as const).map((b) => (
+                        // biome-ignore lint/a11y/useSemanticElements: a two-way switch, announced as radio buttons
+                        <button
+                          key={b}
+                          type="button"
+                          role="radio"
+                          aria-checked={binding === b}
+                          disabled={draft.mode !== 'hybrid'}
+                          onClick={() => setDraft({ ...draft, bindings: { ...draft.bindings, [s.id]: b } })}
+                          className={cn(
+                            'whitespace-nowrap px-3 py-1 text-xs outline-none focus-visible:underline',
+                            binding === b ? 'bg-primary font-medium text-primary-foreground' : 'hover:bg-muted',
+                            draft.mode !== 'hybrid' && 'opacity-60',
+                          )}
+                        >
+                          {b === 'real' ? t.mode.useReal : t.mode.useVirtual}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div role="radiogroup" aria-label={s.name} className="flex overflow-hidden rounded-md border">
-                    {(['real', 'virtual'] as const).map((b) => (
-                      // biome-ignore lint/a11y/useSemanticElements: a two-way switch, announced as radio buttons
-                      <button
-                        key={b}
-                        type="button"
-                        role="radio"
-                        aria-checked={binding === b}
-                        disabled={draft.mode !== 'hybrid'}
-                        onClick={() => setDraft({ ...draft, bindings: { ...draft.bindings, [s.id]: b } })}
-                        className={cn(
-                          'px-3 py-1 text-xs outline-none focus-visible:underline',
-                          binding === b ? 'bg-primary font-medium text-primary-foreground' : 'hover:bg-muted',
-                          draft.mode !== 'hybrid' && 'opacity-60',
-                        )}
-                      >
-                        {b === 'real' ? t.mode.useReal : t.mode.useVirtual}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </Section>
-        <Section title={t.environments.variables}>
-          <p className="text-muted-foreground text-xs">{t.environments.variablesHelp}</p>
-          <KeyValues value={draft.variables} onChange={(variables) => setDraft({ ...draft, variables })} />
-        </Section>
-      </div>
+                );
+              })}
+            </div>
+          </Section>
+          <Section panel title={t.environments.variables}>
+            <p className="text-muted-foreground text-xs">{t.environments.variablesHelp}</p>
+            <KeyValues value={draft.variables} onChange={(variables) => setDraft({ ...draft, variables })} />
+          </Section>
+        </Columns>
+      </PageBody>
       <ConfirmRemove
         open={removing}
         onClose={() => setRemoving(false)}
