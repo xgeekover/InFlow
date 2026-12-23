@@ -21,7 +21,10 @@ function findExecutable() {
       first(join(dist, 'win-unpacked'), (f) => /InFlow\.exe$/.test(f)),
     );
   if (process.platform === 'darwin') {
-    const folder = first(dist, (f) => /^mac/.test(f) && existsSync(join(dist, f, 'InFlow.app')));
+    // The one for this kind of Mac, if both were built. `mac` is the one for Intel.
+    const own = process.arch === 'arm64' ? 'mac-arm64' : 'mac';
+    const has = (f) => existsSync(join(dist, f, 'InFlow.app'));
+    const folder = has(own) ? own : first(dist, (f) => /^mac/.test(f) && has(f));
     return join(dist, folder, 'InFlow.app', 'Contents', 'MacOS', 'InFlow');
   }
   return join(dist, 'linux-unpacked', 'inflow');
@@ -83,6 +86,7 @@ child.on('exit', (code) => {
   const result = JSON.parse(readFileSync(out, 'utf8'));
   console.log(`${result.platform}-${result.arch} packaged=${result.packaged} version=${result.version}`);
   for (const r of result.results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}  ${r.ms} ms  ${r.note}`);
-  if (!result.ok) console.error(result.log?.slice(-4000));
+  if (!result.complete) console.error(`The app ended with code ${code} before it had checked everything.`);
+  if (!result.ok) console.error(`${result.log?.slice(-4000)}\n${output.slice(-4000)}`);
   process.exit(result.ok ? 0 : 1);
 });

@@ -37,6 +37,15 @@ const NOBODY = {
 export async function runSelfCheck(engine: EngineProcess, vault: SecretVault, planFile: string): Promise<number> {
   const plan = JSON.parse(readFileSync(planFile, 'utf8')) as Plan;
   const results: CheckResult[] = [];
+  mkdirSync(dirname(plan.out), { recursive: true });
+  /** After every check, so that a run that is ended from outside still says how far it came. */
+  const save = (complete: boolean): boolean => {
+    const ok = complete && results.every((r) => r.ok);
+    const { platform, arch } = process;
+    const about = { ok, complete, version: app.getVersion(), packaged: app.isPackaged, platform, arch, results };
+    writeFileSync(plan.out, JSON.stringify(ok ? about : { ...about, log: engine.log.join('') }, null, 2));
+    return ok;
+  };
   const check = async (name: string, work: () => Promise<string>) => {
     const t0 = performance.now();
     try {
@@ -48,6 +57,7 @@ export async function runSelfCheck(engine: EngineProcess, vault: SecretVault, pl
     } catch (e) {
       results.push({ name, ok: false, ms: Math.round(performance.now() - t0), note: (e as Error).message });
     }
+    save(false);
   };
   const ask = <K extends RequestName>(name: K, input: unknown) => engine.call<Responses[K]>('request', { name, input });
 
@@ -198,23 +208,5 @@ export async function runSelfCheck(engine: EngineProcess, vault: SecretVault, pl
     });
   }
   await engine.stop();
-  const ok = results.every((r) => r.ok);
-  mkdirSync(dirname(plan.out), { recursive: true });
-  writeFileSync(
-    plan.out,
-    JSON.stringify(
-      {
-        ok,
-        version: app.getVersion(),
-        packaged: app.isPackaged,
-        platform: process.platform,
-        arch: process.arch,
-        results,
-        ...(ok ? {} : { log: engine.log.join('') }),
-      },
-      null,
-      2,
-    ),
-  );
-  return ok ? 0 : 1;
+  return save(true) ? 0 : 1;
 }
