@@ -27,7 +27,7 @@ export const ADAPTERS: AdapterEntry[] = [
     load: async () => (await import('./websocket/adapter.ts')).websocketAdapter,
   },
   { manifest: mqttManifest, peer: mqttPeer, load: async () => (await import('./mqtt/adapter.ts')).mqttAdapter },
-  { manifest: opcuaManifest, peer: opcuaPeer, load: async () => (await import('./opcua/adapter.ts')).opcuaAdapter },
+  { manifest: opcuaManifest, peer: opcuaPeer, load: async () => (await import('./opcua/load.ts')).loadOpcua() },
   { manifest: kafkaManifest, peer: kafkaPeer, load: async () => (await import('./kafka/adapter.ts')).kafkaAdapter },
   { manifest: postgresManifest, load: async () => (await import('./db/postgres.ts')).postgresAdapter },
   { manifest: mariadbManifest, load: async () => (await import('./db/mariadb.ts')).mariadbAdapter },
