@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { app } from 'electron';
 import type { Events, PluginInfo, RequestName, Responses } from '../shared/ipc.ts';
-import { Channel, Workflow } from '../shared/model.ts';
+import { Channel, type LoadTest, Workflow } from '../shared/model.ts';
 import type { EngineProcess } from './engine-process.ts';
 import type { SecretVault } from './secret-vault.ts';
 
@@ -142,7 +142,12 @@ export async function runSelfCheck(engine: EngineProcess, vault: SecretVault, pl
     return `finished after ${Math.round(performance.now() - t0)} ms`;
   });
   await check('load test', async () => {
-    const run = await finish(() => ask('load.start', { loadTestId: 'smp-ld-mes', environmentId: null }));
+    const sample = (await ask('entity.list', { kind: 'loadTests' })).find((l) => l.id === 'smp-ld-mes') as LoadTest;
+    // The sample wants 95 % within 200 ms. A slow PC may take longer without anything being broken, so
+    // only a stall counts here. The rate, and that nothing is lost or doubled, count as before.
+    const value = { ...sample, id: 'self-check-load', limits: { ...sample.limits, maxP95Ms: 1000 } };
+    await ask('entity.save', { kind: 'loadTests', value });
+    const run = await finish(() => ask('load.start', { loadTestId: value.id, environmentId: null }));
     const m = run.summary!.metrics!;
     return `${m.sent} messages, peak ${Math.round(m.peakRate!)}/s, p95 ${m.p95!.toFixed(1)} ms, lost ${m.lost}`;
   });
