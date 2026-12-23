@@ -1,10 +1,10 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { toScenario } from '../../src/host/ai/assistant.ts';
+import { toFlow } from '../../src/host/ai/assistant.ts';
 import { createProvider } from '../../src/host/ai/provider.ts';
 import { AiSettings } from '../../src/shared/ipc.ts';
-import { startWorkbench } from '../helpers/workbench.ts';
+import { startControlPlane } from '../helpers/control-plane.ts';
 
 /** Stands in for both kinds of AI service. No test here talks to a real one. */
 function startFake(answer: () => string) {
@@ -99,17 +99,17 @@ const draft = {
 };
 
 describe('AI assistant', () => {
-  let wb: Awaited<ReturnType<typeof startWorkbench>>;
+  let wb: Awaited<ReturnType<typeof startControlPlane>>;
   let text = '';
   const fake = startFake(() => text);
   let base = '';
   let failedRun = '';
   beforeAll(async () => {
     base = await fake.listen();
-    wb = await startWorkbench();
+    wb = await startControlPlane();
     await wb.installSample(100);
     const env = (await wb.invoke('entity.list', { kind: 'environments' })).find((e) => e.id === 'smp-env-sim')!;
-    const scenario = toScenario(
+    const scenario = toFlow(
       JSON.stringify({
         ...draft,
         nodes: draft.nodes.map((n) =>
@@ -167,20 +167,47 @@ describe('AI assistant', () => {
 
       text =
         provider === 'anthropic' ? JSON.stringify(draft) : `Here it is:\n\`\`\`json\n${JSON.stringify(draft)}\n\`\`\``;
-      const made = await wb.invoke('ai.draftScenario', { prompt: '작업지시 하나', language: 'ko' });
+      const made = await wb.invoke('ai.draft', { type: 'scenario', prompt: '작업지시 하나', language: 'ko' });
       expect(made.issues.filter((i) => i.severity === 'error')).toEqual([]);
-      expect(made.scenario.graph.nodes).toHaveLength(3);
+      expect(made.flow.graph.nodes).toHaveLength(3);
       const prompt = fake.seen.at(-1)!.body;
       expect(prompt).toContain('smp-mes-api');
       // No connection settings and no environment values.
       for (const secret of ['127.0.0.1:', '18181', 'MES_URL', 'DB_HOST', 'realConfig'])
         expect(prompt).not.toContain(secret);
       // Nothing was saved or started on its own.
-      expect((await wb.invoke('entity.list', { kind: 'scenarios' })).some((s) => s.id === made.scenario.id)).toBe(
-        false,
-      );
+      expect((await wb.invoke('entity.list', { kind: 'scenarios' })).some((s) => s.id === made.flow.id)).toBe(false);
       expect(await wb.invoke('ai.models', null)).toEqual(['model-a', 'model-b']);
     });
+
+  it('drafts a stream, and refuses steps that a stream does not have', async () => {
+    await use({ provider: 'anthropic' });
+    const stream = (kind: string) =>
+      JSON.stringify({
+        name: 'Orders',
+        description: '',
+        nodes: [
+          { id: 'a', kind: 'source', label: 'in', data: '{"channelId": "smp-mes-api", "listen": true}' },
+          {
+            id: 'b',
+            kind,
+            label: 'out',
+            data: '{"channelId": "smp-mes-api", "operation": "request", "address": "/x"}',
+          },
+        ],
+        edges: [{ source: 'a', target: 'b', handle: 'out' }],
+      });
+    text = stream('sink');
+    const made = await wb.invoke('ai.draft', { type: 'pipeline', prompt: '주문을 옮겨줘', language: 'ko' });
+    expect(made.flow).toMatchObject({ name: 'Orders', workers: 1 });
+    const sent = fake.seen.at(-1)!.body;
+    expect(sent).toContain('event streams');
+    expect(sent).not.toContain('"verify"');
+    text = stream('action');
+    await expect(wb.invoke('ai.draft', { type: 'pipeline', prompt: 'x', language: 'ko' })).rejects.toThrow(
+      /could not be used/,
+    );
+  });
 
   it('explains what went wrong', async () => {
     for (const provider of ['anthropic', 'openai-compatible'] as const) {
@@ -211,8 +238,8 @@ describe('AI assistant', () => {
   });
 
   it('rejects a draft that is broken or reaches for a stored password', () => {
-    expect(() => toScenario('sorry')).toThrow(/not JSON/);
-    expect(() => toScenario('{"name":"x"}')).toThrow(/could not be used/);
+    expect(() => toFlow('sorry')).toThrow(/not JSON/);
+    expect(() => toFlow('{"name":"x"}')).toThrow(/could not be used/);
     const steal = {
       ...draft,
       nodes: draft.nodes.map((n) =>
@@ -221,6 +248,6 @@ describe('AI assistant', () => {
           : n,
       ),
     };
-    expect(() => toScenario(JSON.stringify(steal))).toThrow(/stored password/);
+    expect(() => toFlow(JSON.stringify(steal))).toThrow(/stored password/);
   });
 });

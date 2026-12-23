@@ -1,10 +1,12 @@
 import type { MessageCodec } from '../core/codec.ts';
 import { createCodec } from '../core/codec.ts';
 import { evaluateGroup } from '../core/condition.ts';
+import { attachCorrelation, correlationOf } from '../core/correlation.ts';
 import { COPY, corruptPayload, type FaultDecision, FaultPipeline } from '../core/fault.ts';
 import { globMatch } from '../core/glob.ts';
 import { applyMapping } from '../core/mapping.ts';
-import { getPath, setPath } from '../core/path.ts';
+import { getPath } from '../core/path.ts';
+import type { PluginRef } from '../core/plugin.ts';
 import {
   type Config,
   carriesHeaders,
@@ -14,7 +16,7 @@ import {
   type OperationResult,
   type ProtocolAdapter,
 } from '../core/port.ts';
-import { renderPayload, renderRecord, renderText, type Scope, toText } from '../core/template.ts';
+import { renderPayload, renderRecord, renderText, type Scope } from '../core/template.ts';
 import type { Channel, FaultSpec, Mapping, MessageSchema, RuleAction, Side, TraceMessage } from '../shared/model.ts';
 import { untilAborted } from './abort.ts';
 import { LOST } from './journal.ts';
@@ -38,6 +40,8 @@ export interface EndpointSpec {
   mappings: Mapping[];
   variables: Record<string, string>;
   dataDir: string;
+  /** Set when the protocol comes from a plugin. */
+  plugin?: PluginRef;
 }
 
 const now = () => performance.timeOrigin + performance.now();
@@ -237,27 +241,15 @@ export class EndpointRuntime implements EndpointHandle {
     const decision = this.faults.decide('out');
     const headers = { ...request.headers };
     let payload = request.payload;
-    const { source, key } = this.spec.channel.correlation;
-    if (request.correlationId && source === 'header' && this.headers && headers[key] === undefined)
-      headers[key] = request.correlationId;
-    if (
-      request.correlationId &&
-      source === 'payload' &&
-      payload !== null &&
-      typeof payload === 'object' &&
-      !Array.isArray(payload) &&
-      getPath(payload, key) === undefined
-    ) {
-      payload = structuredClone(payload);
-      setPath(payload as Record<string, unknown>, key, request.correlationId);
-    }
-    const correlationId = request.correlationId || this.correlationOf(headers, payload);
+    payload = attachCorrelation(this.spec.channel, this.headers, request.correlationId, headers, payload);
+    const correlationId = request.correlationId || correlationOf(this.spec.channel, headers, payload);
     if (decision.corrupt.length > 0) payload = corruptPayload(payload, decision.corrupt, this.hex);
     // An injected delay stands for a slow network, so it is part of the measured time.
     const begun = now();
     if (decision.delayMs > 0) await sleep(decision.delayMs, signal);
 
     const base = {
+      runId: request.runId ?? NO_RUN,
       operation: request.operation,
       address: request.address,
       correlationId,
@@ -367,15 +359,6 @@ export class EndpointRuntime implements EndpointHandle {
     return this.codec.decode(payload instanceof Uint8Array ? payload : EMPTY);
   }
 
-  private correlationOf(headers: Record<string, string>, payload: unknown): string {
-    const { source, key } = this.spec.channel.correlation;
-    if (source === 'none') return '';
-    if (source === 'payload') return toText(getPath(payload, key));
-    const wanted = key.toLowerCase();
-    for (const [k, v] of Object.entries(headers)) if (k.toLowerCase() === wanted) return v;
-    return '';
-  }
-
   /**
    * Adapters call this from event handlers and do not wait for it, so an error that escaped would
    * end the Worker. A message that cannot be handled is shown in the trace instead.
@@ -402,7 +385,7 @@ export class EndpointRuntime implements EndpointHandle {
     const decision = this.faults.decide('in');
     if (decision.delayMs > 0) await sleep(decision.delayMs);
     let payload = this.decode(message.payload);
-    const correlationId = this.correlationOf(message.headers, payload);
+    const correlationId = correlationOf(this.spec.channel, message.headers, payload);
     if (decision.corrupt.length > 0) payload = corruptPayload(payload, decision.corrupt, this.hex);
     const base = {
       operation: message.operation,

@@ -1,4 +1,4 @@
-import { OUTPUTS } from '../../../core/graph.ts';
+import { outputsOf } from '../../../core/graph.ts';
 import type { FlowGraph } from '../../../shared/model.ts';
 
 const LANE = 260;
@@ -8,10 +8,12 @@ const STEP = 130;
 export function autoLayout(graph: FlowGraph): FlowGraph {
   const kinds = new Map(graph.nodes.map((n) => [n.id, n.kind]));
   const next = (id: string) =>
-    (OUTPUTS[kinds.get(id)!] ?? []).flatMap((h) =>
+    outputsOf(kinds.get(id)!).flatMap((h) =>
       graph.edges.filter((e) => e.source === id && e.handle === h && kinds.has(e.target)).map((e) => e.target),
     );
-  const roots = [...graph.nodes.filter((n) => n.kind === 'start'), ...graph.nodes].map((n) => n.id);
+  const roots = [...graph.nodes.filter((n) => n.kind === 'start' || n.kind === 'source'), ...graph.nodes].map(
+    (n) => n.id,
+  );
 
   // Depth first, dropping edges that go back, then longest path in that order.
   const order: string[] = [];

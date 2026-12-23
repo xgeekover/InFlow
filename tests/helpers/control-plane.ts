@@ -2,8 +2,9 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MANIFESTS, peerConfig } from '../../src/adapters/registry.ts';
+import { ControlPlane } from '../../src/host/control-plane.ts';
+import { DataPlane } from '../../src/host/data-plane.ts';
 import { startStorage } from '../../src/host/storage-client.ts';
-import { Workbench } from '../../src/host/workbench.ts';
 import {
   type EventName,
   type Events,
@@ -15,29 +16,40 @@ import {
 import type { EntityKind, EntityOf } from '../../src/shared/model.ts';
 
 /** The whole engine process, minus Electron. */
-export async function startWorkbench(dir = mkdtempSync(join(tmpdir(), 'wb-'))) {
+export async function startControlPlane(dir = mkdtempSync(join(tmpdir(), 'wb-'))) {
   const events: { name: EventName; data: unknown }[] = [];
   const waiting: (() => void)[] = [];
   const secrets = new Map<string, string>();
-  const { storage, stop } = startStorage(join(dir, 'workbench.db'), () => {});
-  const workbench = new Workbench({
+  const { storage, stop } = startStorage(join(dir, 'flowcraft.db'), () => {});
+  let data!: DataPlane;
+  const plane = new ControlPlane({
     storage,
     manifests: MANIFESTS,
     peerConfig,
     dataDir: dir,
     resolveSecrets: async (items) =>
       Object.fromEntries(items.flatMap((i) => (secrets.has(i.id) ? [[i.id, secrets.get(i.id)!]] : []))),
+    sealSecret: async () => null,
+    data: (events) => {
+      data = new DataPlane(events);
+      return data;
+    },
     emit: (name, data) => {
       events.push({ name, data });
       for (const w of waiting.splice(0)) w();
     },
   });
-  await workbench.start();
-  const invoke = <K extends Exclude<RequestName, 'secret.save' | 'secret.status' | 'report.export'>>(
+  await plane.start();
+  const invoke = <
+    K extends Exclude<
+      RequestName,
+      'secret.save' | 'secret.status' | 'report.export' | 'plugin.install' | 'files.choose'
+    >,
+  >(
     name: K,
     input: RequestInput<K>,
   ): Promise<Responses[K]> =>
-    (workbench.handlers[name] as (i: unknown, s: AbortSignal) => Promise<Responses[K]>)(
+    (plane.handlers[name] as (i: unknown, s: AbortSignal) => Promise<Responses[K]>)(
       REQUESTS[name].parse(input),
       AbortSignal.timeout(60_000),
     );
@@ -49,6 +61,11 @@ export async function startWorkbench(dir = mkdtempSync(join(tmpdir(), 'wb-'))) {
       if (found) return found.data as Events['run.finished'];
       await new Promise<void>((r) => waiting.push(r));
     }
+  };
+  /** A workflow from start to end. */
+  const workflow = async (workflowId: string, input: Record<string, unknown> = {}) => {
+    const { runId } = await invoke('workflow.start', { workflowId, input });
+    return { ...(await finished(runId)), ...(await invoke('run.get', { runId })) };
   };
   const execute = async (scenarioId: string, environmentId: string) => {
     const { runId } = await invoke('run.start', { scenarioId, environmentId });
@@ -65,18 +82,20 @@ export async function startWorkbench(dir = mkdtempSync(join(tmpdir(), 'wb-'))) {
     }
   };
   return {
-    workbench,
+    plane,
+    data,
     storage,
     invoke,
     installSample,
     save,
     finished,
     execute,
+    workflow,
     events,
     secrets,
     dir,
     stop: async () => {
-      await workbench.stop();
+      await plane.stop();
       await stop();
     },
   };

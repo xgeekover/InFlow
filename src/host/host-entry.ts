@@ -1,15 +1,26 @@
 import { join } from 'node:path';
 import { MANIFESTS, peerConfig } from '../adapters/registry.ts';
-import type { EventName, Events } from '../shared/ipc.ts';
+import type { EventName, Events, ProcessView } from '../shared/ipc.ts';
 import { AppError, Rpc } from '../shared/rpc.ts';
+import { ControlPlane } from './control-plane.ts';
+import { DataClient } from './data-client.ts';
+import { RemoteSpawner } from './exec-spawn.ts';
+import { adoptOldDatabase } from './storage/legacy.ts';
 import { startStorage } from './storage-client.ts';
-import { Workbench } from './workbench.ts';
 
-/** Entry of the engine process. Main starts it with the data directory as the only argument. */
+/** Entry of the engine process. Main gives it the data directory and where version 1 kept its data. */
 const dataDir = process.argv[2]!;
+const oldDatabase = process.argv[3];
 const port = process.parentPort;
 
-const { storage, stop } = startStorage(join(dataDir, 'workbench.db'), (reason) => {
+let notAdopted = '';
+try {
+  if (oldDatabase) adoptOldDatabase(join(dataDir, 'flowcraft.db'), oldDatabase);
+} catch (e) {
+  // The app is of use without it, and the old file is still there.
+  notAdopted = (e as Error).message;
+}
+const { storage, stop } = startStorage(join(dataDir, 'flowcraft.db'), (reason) => {
   // Nothing can be saved any more, so Main restarts this process.
   console.error(`storage stopped: ${reason}`);
   process.exit(3);
@@ -19,30 +30,52 @@ const rpc: Rpc = new Rpc(
   { postMessage: (m) => port.postMessage(m) },
   {
     request: ({ name, input }: { name: string; input: unknown }, signal: AbortSignal) => {
-      const handlers = workbench.handlers as Record<string, (input: never, signal: AbortSignal) => Promise<unknown>>;
+      const handlers = plane.handlers as Record<string, (input: never, signal: AbortSignal) => Promise<unknown>>;
       if (!Object.hasOwn(handlers, name)) throw new AppError('unknownRequest', `Unknown request: ${name}`);
       return handlers[name]!(input as never, signal);
     },
     saveSecret: ({ id, label, ciphertext }: { id: string; label: string; ciphertext: string }) =>
       storage.saveSecret(id, label, ciphertext),
     exportReport: (p: { runId: string; format: 'html' | 'xlsx'; language: 'ko' | 'en'; path: string }) =>
-      workbench.exportReport(p.runId, p.format, p.language, p.path),
+      plane.exportReport(p.runId, p.format, p.language, p.path),
+    installPlugin: (path: string) => plane.plugins.install(path),
+    setFilesRoot: (path: string) => plane.setFilesRoot(path),
     shutdown: async () => {
-      await workbench.stop();
+      await plane.stop();
       await stop();
     },
   },
 );
 
-const workbench = new Workbench({
+let data!: DataClient;
+const runs = new RemoteSpawner();
+const plane = new ControlPlane({
   storage,
   manifests: MANIFESTS,
   peerConfig,
   resolveSecrets: (items) => rpc.call('secrets.resolve', items),
+  sealSecret: (value) => rpc.call('secrets.seal', value),
   emit: <K extends EventName>(name: K, data: Events[K]) => rpc.emit(name, data),
+  data: (events) => {
+    data = new DataClient(events);
+    return data;
+  },
+  spawn: runs.spawn,
   dataDir,
 });
 
-port.on('message', (e: { data: unknown }) => rpc.receive(e.data));
-await workbench.start();
+rpc.on<ProcessView[]>('processes', (processes) => plane.setProcesses(processes));
+port.on('message', (e) => {
+  const [line] = e.ports;
+  // A new line to one of the processes beside, at the start and after it had to be started again.
+  if (line) {
+    const other = e.data === 'data' ? data : runs;
+    const receive = other.attach({ postMessage: (m) => line.postMessage(m) }, line);
+    line.on('message', (m) => receive(m.data));
+    line.on('close', () => other.detach(line));
+    line.start();
+  } else rpc.receive(e.data);
+});
+await plane.start();
 rpc.emit('ready', null);
+if (notAdopted) rpc.emit('oldDataLeft', notAdopted);

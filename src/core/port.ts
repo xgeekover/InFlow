@@ -25,6 +25,32 @@ export interface OperationDef {
   hasPayload: boolean;
 }
 
+export interface SourceDef {
+  /**
+   * `log`: the other side keeps the events and hands them out again from any position.
+   * `push`: events arrive once, so the stream writes them down before it goes on.
+   * `poll`: the stream asks again and again for what is new.
+   */
+  kind: 'log' | 'push' | 'poll';
+  /** Several readers can share the events. */
+  partitions: boolean;
+  /** The stream can open the server that a sender connects to. */
+  listens: boolean;
+  /** The stream can connect to the sender. */
+  connects: boolean;
+  /** A sender waits when it is not read. Otherwise something is lost when everything is full. */
+  waits: boolean;
+  /**
+   * The connection is not read while many events are unfinished, so none of them ever has to be
+   * turned away. Without it a sender that waits for an answer is told when there is no room.
+   */
+  paces?: boolean;
+  /** The setting that says what to receive, which a source step can replace. */
+  addressKey?: string;
+  /** `poll`: the query takes the cursor by name instead of by position. */
+  named?: boolean;
+}
+
 export interface AdapterManifest {
   protocol: string;
   label: string;
@@ -42,6 +68,8 @@ export interface AdapterManifest {
   reply: 'return' | 'send';
   /** Operation used when a rule replies or a generator publishes. */
   systemOperation: string;
+  /** How a stream can read from this protocol. Missing when it cannot. */
+  source?: SourceDef;
   clientFields: FieldDef[];
   simulatorFields: FieldDef[];
   operations: OperationDef[];
@@ -87,18 +115,66 @@ export interface EndpointContext {
   lost(reason: string): void;
   /** Directory the adapter may keep files in, such as OPC UA certificates. */
   dataDir: string;
+  /**
+   * Stop reading from the connection while many calls of `receive` have not resolved. Set by
+   * streams, where that is what slows down the sender.
+   */
+  paced?: boolean;
+  /**
+   * A name that stays the same over restarts. Where the other side can keep messages for a client
+   * that is away, it should do so under this name. Set by streams.
+   */
+  session?: string;
 }
+
+/** One result per operation, in order. An Error says that this one operation failed. */
+export type BatchResult = (OperationResult | Error)[];
 
 export interface Endpoint {
   open(): Promise<void>;
   close(): Promise<void>;
   execute(op: Operation, signal: AbortSignal): Promise<OperationResult>;
+  /** Many operations in one go. Throws when the connection is the problem and not one of them. */
+  executeBatch?(ops: Operation[], signal: AbortSignal): Promise<BatchResult>;
+}
+
+export interface LogRecord extends Inbound {
+  key: string;
+  partition: string;
+  /** Position within the partition. The next one is always higher. */
+  position: string;
+  /** Epoch milliseconds given by the source. */
+  ts: number;
+}
+export interface LogOptions {
+  topics: string[];
+  groupId: string;
+  from: 'latest' | 'earliest';
+  /** Forget the saved position and begin at the first event at or after this moment. */
+  sinceTs: number | null;
+  /** Records the source may keep in memory before they are read. */
+  buffer: number;
+  /** Always the same for this reader, so that after a crash it gets its share back at once. */
+  instanceId: string;
+}
+/** Events that the other side keeps. Reading is what moves them, so not reading slows it down. */
+export interface LogSource {
+  open(): Promise<void>;
+  /** Up to `max` records: at once when there are any, or an empty list after `waitMs`. */
+  read(max: number, waitMs: number): Promise<LogRecord[]>;
+  /** Everything up to and including these positions is done. */
+  commit(positions: Record<string, string>): Promise<void>;
+  /** Events that are waiting on the other side, by partition. */
+  lag(): Promise<Record<string, number>>;
+  close(): Promise<void>;
 }
 
 export interface ProtocolAdapter {
   manifest: AdapterManifest;
   createClient(config: Config, ctx: EndpointContext): Endpoint;
   createSimulator?(config: Config, ctx: EndpointContext): Endpoint;
+  /** Needed when `manifest.source.kind` is `log`. */
+  createLog?(config: Config, options: LogOptions, ctx: Pick<EndpointContext, 'lost'>): LogSource;
 }
 
 /** Whether a message on this connection can carry headers. */

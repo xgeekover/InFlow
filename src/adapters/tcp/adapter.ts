@@ -10,6 +10,7 @@ import type {
 } from '../../core/port.ts';
 import { Exchange } from '../exchange.ts';
 import { tlsOptions } from '../fields.ts';
+import { Inflow } from '../inbox.ts';
 import { FrameReader, type Framing, frame } from './framing.ts';
 import { tcpManifest } from './manifest.ts';
 
@@ -26,6 +27,7 @@ function write(socket: net.Socket, config: Config, body: Buffer): Promise<void> 
 class TcpClient implements Endpoint {
   private readonly config: Config;
   private readonly ctx: EndpointContext;
+  private readonly inflow: Inflow | null;
   private readonly exchange = new Exchange<Buffer>(async () => {
     await this.close();
     await this.open().catch((e) => {
@@ -38,6 +40,7 @@ class TcpClient implements Endpoint {
   constructor(config: Config, ctx: EndpointContext) {
     this.config = config;
     this.ctx = ctx;
+    this.inflow = ctx.paced ? new Inflow() : null;
   }
   async open() {
     const { config } = this;
@@ -60,17 +63,21 @@ class TcpClient implements Endpoint {
       });
     });
     socket.setNoDelay(true);
+    const receive = (body: Buffer) =>
+      this.ctx.receive({ operation: 'message', address: this.peer(), headers: {}, payload: body });
+    const inbox = this.inflow?.join(socket);
     socket.on('data', (chunk: Buffer) => {
       try {
         for (const body of reader.push(chunk))
-          if (!this.exchange.offer(body))
-            void this.ctx.receive({ operation: 'message', address: this.peer(), headers: {}, payload: body });
+          if (inbox) inbox.push(body.byteLength, () => receive(body));
+          else if (!this.exchange.offer(body)) void receive(body);
       } catch (e) {
         socket.destroy(e as Error);
       }
     });
     socket.on('error', () => {});
     socket.on('close', () => {
+      inbox?.leave();
       this.exchange.fail('Connection was closed before a reply arrived');
       if (this.socket === socket) this.ctx.lost('Connection was closed by the other side');
     });
@@ -83,6 +90,7 @@ class TcpClient implements Endpoint {
     const socket = this.socket;
     this.socket = null;
     socket?.destroy();
+    await this.inflow?.drained();
   }
   async execute(op: Operation, signal: AbortSignal): Promise<OperationResult> {
     const send = () => write(this.socket!, this.config, op.payload as Buffer);
@@ -97,6 +105,7 @@ class TcpClient implements Endpoint {
 class TcpSimulator implements Endpoint {
   private readonly config: Config;
   private readonly ctx: EndpointContext;
+  private readonly inflow: Inflow | null;
   private readonly sockets = new Map<number, net.Socket>();
   private server: net.Server | null = null;
   private nextId = 1;
@@ -104,6 +113,7 @@ class TcpSimulator implements Endpoint {
   constructor(config: Config, ctx: EndpointContext) {
     this.config = config;
     this.ctx = ctx;
+    this.inflow = ctx.paced ? new Inflow() : null;
   }
   async open() {
     // Fails here, not on the first connection, when the framing is not usable.
@@ -113,22 +123,29 @@ class TcpSimulator implements Endpoint {
       const reader = new FrameReader(this.config.framing as Framing, Number(this.config.frameLength ?? 0));
       this.sockets.set(id, socket);
       socket.setNoDelay(true);
+      const receive = (body: Buffer) =>
+        this.ctx.receive({
+          operation: 'message',
+          address: `${socket.remoteAddress}`,
+          headers: {},
+          payload: body,
+          replyTo: id,
+        });
+      const inbox = this.inflow?.join(socket);
       socket.on('data', (chunk: Buffer) => {
         try {
           for (const body of reader.push(chunk))
-            void this.ctx.receive({
-              operation: 'message',
-              address: `${socket.remoteAddress}`,
-              headers: {},
-              payload: body,
-              replyTo: id,
-            });
+            if (inbox) inbox.push(body.byteLength, () => receive(body));
+            else void receive(body);
         } catch {
           socket.destroy();
         }
       });
       socket.on('error', () => {});
-      socket.on('close', () => this.sockets.delete(id));
+      socket.on('close', () => {
+        inbox?.leave();
+        this.sockets.delete(id);
+      });
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
@@ -146,6 +163,7 @@ class TcpSimulator implements Endpoint {
     for (const s of this.sockets.values()) s.destroy();
     this.sockets.clear();
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+    await this.inflow?.drained();
   }
   async execute(op: Operation): Promise<OperationResult> {
     const targets = op.replyTo === undefined ? [...this.sockets.values()] : [this.sockets.get(op.replyTo as number)];

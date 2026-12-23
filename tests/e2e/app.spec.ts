@@ -17,7 +17,7 @@ test('the sample factory runs from first start to trace and reports', async ({ d
   await expect(page.getByTestId('steps')).toContainText('orderNo');
   await page.getByRole('tab', { name: '흐름 추적' }).click();
   const sequence = page.getByTestId('sequence');
-  for (const lane of ['Workbench', 'MES', 'Robot Cell', 'Line PLC', 'ERP'])
+  for (const lane of ['FlowCraft', 'MES', 'Robot Cell', 'Line PLC', 'ERP'])
     await expect(sequence.getByText(lane, { exact: true })).toBeVisible();
   await sequence.getByRole('button', { name: /work-orders/ }).click();
   await expect(page.getByTestId('message-detail')).toContainText('DOOR-FR');
@@ -55,7 +55,7 @@ test('a scenario built by hand: systems, virtual server, designer, branch, loop,
 }) => {
   const first = await launch(dataDir);
   let page = first.page;
-  await page.getByRole('button', { name: '빈 시나리오 만들기' }).click();
+  await page.getByRole('button', { name: '새 시나리오' }).click();
   await expect(page.getByTestId('node-end')).toBeVisible();
   await expect(page.getByTestId('add-action')).toBeDisabled();
 
@@ -93,7 +93,7 @@ test('a scenario built by hand: systems, virtual server, designer, branch, loop,
   // The body has to lead back to the loop, and the designer says so until it does.
   await expect(page.getByTestId('issues')).toContainText('확인할 것');
   await expect(page.getByRole('button', { name: '실행', exact: true })).toBeDisabled();
-  const from = page.getByTestId('node-action').locator('.source');
+  const from = page.getByTestId('node-action').locator('.source[data-handleid=out]');
   const to = page.getByTestId('node-loop').locator('.target');
   await from.hover();
   await page.mouse.down();
@@ -123,6 +123,7 @@ test('a scenario built by hand: systems, virtual server, designer, branch, loop,
   // Everything is still there after a restart.
   const second = await launch(dataDir);
   page = second.page;
+  await page.getByTestId('nav-designer').click();
   await expect(page.getByTestId('node-action')).toContainText('/stock');
   await page.getByTestId('nav-runs').click();
   await expect(page.getByTestId('run-item')).toHaveCount(2);
@@ -150,7 +151,7 @@ test('unsaved work, language, theme and environment modes', async ({ desk: { pag
   await pick(page, '테마', '어둡게');
   await expect(page.locator('html')).toHaveClass(/dark/);
   await pick(page, '언어', 'English');
-  await expect(page.getByTestId('nav-designer')).toHaveText('Scenarios');
+  await expect(page.getByTestId('nav-designer')).toHaveText('E2E scenarios');
 });
 
 test('a typed password is part of what is saved, and closing asks about unsaved work', async ({ dataDir }) => {
@@ -216,14 +217,14 @@ test('the window has no way out of the sandbox', async ({ dataDir }) => {
   const seen = await page.evaluate(async () => {
     const tries = {
       node: typeof (globalThis as { require?: unknown }).require + typeof (globalThis as { process?: unknown }).process,
-      api: Object.keys(window.workbench).sort().join(),
+      api: Object.keys(window.flowcraft).sort().join(),
       network: await fetch('http://127.0.0.1:1').then(
         () => 'open',
         () => 'blocked',
       ),
       evaluated: '',
-      unknown: await window.workbench.invoke('exportReport' as never, null as never),
-      bad: await window.workbench.invoke('run.start', { scenarioId: 1 } as never),
+      unknown: await window.flowcraft.invoke('exportReport' as never, null as never),
+      bad: await window.flowcraft.invoke('run.start', { scenarioId: 1 } as never),
     };
     try {
       tries.evaluated = String(new Function('return 1')());
@@ -250,6 +251,6 @@ test('the window has no way out of the sandbox', async ({ dataDir }) => {
   });
   await page.waitForTimeout(300);
   expect(app.windows()).toHaveLength(1);
-  expect(page.url()).toMatch(/^app:\/\/workbench/);
+  expect(page.url()).toMatch(/^app:\/\/flowcraft/);
   await app.close();
 });

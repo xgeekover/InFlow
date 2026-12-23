@@ -1,9 +1,10 @@
-import { Ban, Check, CircleSlash, LoaderCircle, SkipForward, X } from 'lucide-react';
+import { Ban, Check, CircleSlash, Clock, LoaderCircle, SkipForward, X } from 'lucide-react';
 import { useLocale } from '@/i18n/index.tsx';
 import type { RunStatus, StepStatus } from '../../shared/model.ts';
 import { Badge, type Tone } from './ui/misc.tsx';
 
 const LOOK: Record<RunStatus | StepStatus, [Tone, typeof Check]> = {
+  queued: ['plain', Clock],
   running: ['busy', LoaderCircle],
   passed: ['ok', Check],
   failed: ['bad', X],

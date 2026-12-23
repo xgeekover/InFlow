@@ -30,6 +30,10 @@ export class SecretVault {
     this.memory.set(key, value);
     return { id: key, ciphertext: null };
   }
+  /** Null when there is no key store. */
+  protect(value: string): string | null {
+    return this.status().protection === 'os' ? safeStorage.encryptString(value).toString('base64') : null;
+  }
   forget(id: string) {
     this.memory.delete(id);
   }

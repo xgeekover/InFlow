@@ -1,11 +1,12 @@
-appId: io.github.xgeekover.mes-integration-workbench
-productName: MES Integration Workbench
+appId: io.github.xgeekover.flowcraft
+productName: FlowCraft
 directories: { output: dist, buildResources: build }
 # Only the bundle, the database migrations and the libraries that run at run time.
 files:
   - out/**
   - drizzle/**
   - package.json
+  - build/icon.png
   - "!**/*.{map,md,markdown,ts,cts,mts,tsbuildinfo}"
   - "!**/{test,tests,__tests__,example,examples,docs,.github}/**"
   # Every driver runs as plain JavaScript, so the same package works on every OS and CPU.

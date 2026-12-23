@@ -3,6 +3,9 @@ import { defineConfig } from 'vitest/config';
 
 const alias = { '@': resolve(import.meta.dirname, 'src/renderer') };
 
+// A limit for the whole of Node would override the limits that the Workers of this app are given.
+process.env.NODE_OPTIONS = (process.env.NODE_OPTIONS ?? '').replace(/--max-old-space-size=\d+/, '').trim();
+
 export default defineConfig({
   test: {
     projects: [

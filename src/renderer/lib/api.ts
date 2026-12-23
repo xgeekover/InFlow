@@ -1,8 +1,8 @@
-import type { RequestInput, RequestName, Responses, WorkbenchApi } from '../../shared/ipc.ts';
+import type { FlowCraftApi, RequestInput, RequestName, Responses } from '../../shared/ipc.ts';
 
 declare global {
   interface Window {
-    workbench: WorkbenchApi;
+    flowcraft: FlowCraftApi;
   }
 }
 
@@ -17,7 +17,7 @@ export class ApiError extends Error {
 }
 
 export async function call<K extends RequestName>(name: K, input: RequestInput<K>): Promise<Responses[K]> {
-  const r = await window.workbench.invoke(name, input);
+  const r = await window.flowcraft.invoke(name, input);
   if (r.ok) return r.data;
   throw new ApiError(r.error.code, r.error.message, r.error.issues);
 }

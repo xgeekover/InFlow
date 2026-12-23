@@ -14,7 +14,7 @@ test('the packaged app opens its window and runs the sample', async () => {
   const port = 9333;
   const args = [`--data-dir=${dir}`, `--remote-debugging-port=${port}`];
   if (process.platform === 'linux') args.push('--no-sandbox');
-  const child: ChildProcess = spawn(process.env.WB_EXECUTABLE!, args, { stdio: 'ignore' });
+  const child: ChildProcess = spawn(process.env.FC_EXECUTABLE!, args, { stdio: 'ignore' });
   try {
     await expect(async () => {
       const list = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { url: string }[];

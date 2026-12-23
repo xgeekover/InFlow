@@ -8,14 +8,23 @@ import {
   type EntityKind,
   type EntityOf,
   type Environment,
+  FaultSpec,
   Id,
+  type Line,
+  type LoadTest,
   Mapping,
   MessageSchema,
+  Pipeline,
+  RUN_KINDS,
+  type RunKind,
   type RunRecord,
   type RunStatus,
   Scenario,
+  Schedule,
+  type Station,
   type StepResult,
   type TraceMessage,
+  Workflow,
 } from './model.ts';
 
 /** Every request the UI can make. Main checks the payload against these before anything runs. */
@@ -30,8 +39,19 @@ export const StepQuery = z.object({
   ...Page,
 });
 export type StepQuery = z.infer<typeof StepQuery>;
+export const RunQuery = z.object({
+  kind: z.enum(RUN_KINDS).optional(),
+  /** The scenario, workflow, stream, line or load test. */
+  subjectId: Id.optional(),
+  /** Who started it: `user`, `run <id>`, `stream <id>`, … */
+  origin: z.string().max(200).optional(),
+  status: z.enum(['queued', 'running', 'passed', 'failed', 'cancelled', 'aborted']).optional(),
+  ...Page,
+});
+export type RunQuery = z.infer<typeof RunQuery>;
 export const TraceQuery = z.object({
-  runId: Id,
+  /** Missing: every run, which is how one correlation ID is followed from engine to engine. */
+  runId: Id.optional(),
   correlationId: z.string().max(200).optional(),
   channelId: Id.optional(),
   text: z.string().max(200).optional(),
@@ -52,10 +72,31 @@ export const AiSettings = z.object({
   sendPayloads: z.boolean().default(false),
 });
 export type AiSettings = z.infer<typeof AiSettings>;
+/** What everything that runs at the same time may use together. */
+export const Limits = z.object({
+  /** Test runs at the same time. More wait in line. */
+  scenarioRuns: z.number().int().min(1).max(20).default(4),
+  scenarioMemoryMb: z.number().int().min(128).max(16_384).default(1024),
+  workflowRuns: z.number().int().min(1).max(1000).default(100),
+  /** Threads that share all workflow runs. */
+  workflowWorkers: z.number().int().min(1).max(16).default(2),
+  workflowMemoryMb: z.number().int().min(128).max(16_384).default(512),
+  pipelines: z.number().int().min(1).max(50).default(10),
+  lines: z.number().int().min(1).max(50).default(10),
+  /** Finished runs that are kept, by kind. */
+  keepRuns: z.number().int().min(10).max(1_000_000).default(2000),
+  metricsDays: z.number().int().min(1).max(365).default(7),
+});
+export type Limits = z.infer<typeof Limits>;
 export const Settings = z.object({
   language: z.enum(['ko', 'en']).default('ko'),
   theme: z.enum(['system', 'light', 'dark']).default('system'),
   ai: AiSettings.default(() => AiSettings.parse({})),
+  limits: Limits.default(() => Limits.parse({})),
+  /** The only folder that file steps can reach. Empty: `files` in the data folder. */
+  filesRoot: z.string().max(1000).default(''),
+  /** Closing the window leaves schedules and streams running. */
+  background: z.boolean().default(false),
 });
 export type Settings = z.infer<typeof Settings>;
 /** Without defaults: a field that is not sent must stay as it is, not go back to its first value. */
@@ -63,14 +104,23 @@ export const SettingsPatch = z.object({
   language: z.enum(['ko', 'en']).optional(),
   theme: z.enum(['system', 'light', 'dark']).optional(),
   ai: AiSettings.optional(),
+  limits: Limits.optional(),
+  background: z.boolean().optional(),
 });
+
+/** The key of saved workflow states lies among the passwords and is not for the UI to change. */
+const SecretId = Id.refine((id) => id !== 'state-key');
 
 export const REQUESTS = {
   'catalog.manifests': z.null(),
   'entity.list': z.object({ kind: Kind }),
   'entity.save': z.object({ kind: Kind, value: z.record(z.string(), z.unknown()) }),
   'entity.remove': z.object({ kind: Kind, id: Id }),
-  'scenario.validate': z.object({ scenario: Scenario, environmentId: Id.nullable() }),
+  'flow.validate': z.discriminatedUnion('type', [
+    z.object({ type: z.literal('scenario'), value: Scenario, environmentId: Id.nullable() }),
+    z.object({ type: z.literal('workflow'), value: Workflow, environmentId: Id.nullable() }),
+    z.object({ type: z.literal('pipeline'), value: Pipeline, environmentId: Id.nullable() }),
+  ]),
   'mapping.preview': z.object({ mapping: Mapping, input: z.string().max(1_000_000) }),
   'schema.preview': z.object({ schema: MessageSchema, input: z.string().max(1_000_000) }),
   'channel.test': z.object({ channel: Channel, binding: z.enum(['real', 'virtual']), environmentId: Id.nullable() }),
@@ -78,8 +128,37 @@ export const REQUESTS = {
   'simulator.stop': z.object({ channelId: Id }),
   'simulator.list': z.null(),
   'run.start': z.object({ scenarioId: Id, environmentId: Id }),
+  /** Progress of a workflow run is sent only while someone looks at it. */
+  'run.watch': z.object({ runId: Id.nullable() }),
+  'workflow.start': z.object({ workflowId: Id, input: z.record(z.string(), z.unknown()).default({}) }),
+  'workflow.retry': z.object({ runId: Id, useLatest: z.boolean().default(false) }),
+  'schedule.preview': z.object({ schedule: Schedule }),
+  'pipeline.start': z.object({
+    pipelineId: Id,
+    /** Process again everything since this moment (epoch milliseconds). */
+    sinceTs: z.number().min(0).nullable().default(null),
+  }),
+  'pipeline.stop': z.object({ pipelineId: Id, mode: z.enum(['stop', 'drain']).default('stop') }),
+  'pipeline.fault': z.object({ pipelineId: Id, nodeId: Id, spec: FaultSpec.nullable() }),
+  'dlq.list': z.object({ pipelineId: Id, text: z.string().max(200).default(''), ...Page }),
+  /** `ids: null` stands for all of them. */
+  'dlq.retry': z.object({ pipelineId: Id, ids: z.array(z.number().int()).max(10_000).nullable() }),
+  'dlq.remove': z.object({ pipelineId: Id, ids: z.array(z.number().int()).max(10_000).nullable() }),
+  'line.start': z.object({ lineId: Id, environmentId: Id.nullable() }),
+  'line.stop': z.object({ lineId: Id }),
+  'load.start': z.object({ loadTestId: Id, environmentId: Id.nullable() }),
+  'load.stop': z.object({ loadTestId: Id }),
+  'plugin.list': z.null(),
+  /** Main asks for the folder and warns about what a plugin can do. */
+  'plugin.install': z.null(),
+  'plugin.enable': z.object({ name: z.string().max(60), on: z.boolean() }),
+  'plugin.remove': z.object({ name: z.string().max(60) }),
+  /** Main asks for the folder that file steps can reach. */
+  'files.choose': z.null(),
+  'monitor.now': z.null(),
+  'monitor.history': z.object({ subject: z.string().max(200), since: z.number().min(0) }),
   'run.cancel': z.object({ runId: Id }),
-  'run.list': z.object(Page),
+  'run.list': RunQuery,
   'run.get': z.object({ runId: Id }),
   'run.steps': StepQuery,
   'run.remove': z.object({ runId: Id }),
@@ -87,14 +166,22 @@ export const REQUESTS = {
   'trace.flows': z.object({ runId: Id, limit: z.number().int().min(1).max(1000).default(200) }),
   'trace.live': z.null(),
   'report.export': z.object({ runId: Id, format: z.enum(['html', 'xlsx']), language: z.enum(['ko', 'en']) }),
-  'secret.save': z.object({ id: Id.nullable(), label: z.string().max(200), value: z.string().min(1).max(100_000) }),
-  'secret.remove': z.object({ id: Id }),
+  'secret.save': z.object({
+    id: SecretId.nullable(),
+    label: z.string().max(200),
+    value: z.string().min(1).max(100_000),
+  }),
+  'secret.remove': z.object({ id: SecretId }),
   'secret.status': z.null(),
   'settings.get': z.null(),
   'settings.set': SettingsPatch,
   'ai.models': z.null(),
   'ai.analyzeRun': z.object({ runId: Id, language: z.enum(['ko', 'en']) }),
-  'ai.draftScenario': z.object({ prompt: z.string().trim().min(1).max(4000), language: z.enum(['ko', 'en']) }),
+  'ai.draft': z.object({
+    type: z.enum(['scenario', 'workflow', 'pipeline']),
+    prompt: z.string().trim().min(1).max(4000),
+    language: z.enum(['ko', 'en']),
+  }),
   'sample.install': z.null(),
 } as const;
 export type RequestName = keyof typeof REQUESTS;
@@ -122,7 +209,8 @@ export interface SecretStatus {
   backend: string;
 }
 export interface RunSnapshot {
-  scenario: Scenario;
+  /** What was carried out, as it was at that moment. */
+  subject: Scenario | Workflow | Pipeline | Line | LoadTest;
   environment: Environment;
   defs: Definitions;
 }
@@ -132,7 +220,7 @@ export interface Responses {
   'entity.list': EntityOf<EntityKind>[];
   'entity.save': EntityOf<EntityKind>;
   'entity.remove': null;
-  'scenario.validate': GraphIssue[];
+  'flow.validate': GraphIssue[];
   'mapping.preview': PreviewResult;
   'schema.preview': PreviewResult;
   'channel.test': TestResult;
@@ -140,6 +228,27 @@ export interface Responses {
   'simulator.stop': null;
   'simulator.list': SimulatorInfo[];
   'run.start': { runId: string };
+  'run.watch': null;
+  'workflow.start': { runId: string };
+  'workflow.retry': null;
+  'schedule.preview': { next: number[]; error: string };
+  'pipeline.start': { runId: string };
+  'pipeline.stop': { complete: boolean };
+  'pipeline.fault': null;
+  'dlq.list': { total: number; items: DeadLetterRow[] };
+  'dlq.retry': { count: number };
+  'dlq.remove': { count: number };
+  'line.start': { runId: string };
+  'line.stop': null;
+  'load.start': { runId: string };
+  'load.stop': null;
+  'plugin.list': PluginInfo[];
+  'plugin.install': PluginInfo | null;
+  'plugin.enable': PluginInfo[];
+  'plugin.remove': PluginInfo[];
+  'files.choose': Settings;
+  'monitor.now': MonitorSnapshot;
+  'monitor.history': MetricPoint[];
   'run.cancel': null;
   'run.list': { total: number; items: RunRecord[] };
   'run.get': { run: RunRecord; snapshot: RunSnapshot };
@@ -156,8 +265,151 @@ export interface Responses {
   'settings.set': Settings;
   'ai.models': string[];
   'ai.analyzeRun': { text: string };
-  'ai.draftScenario': { scenario: Scenario; issues: GraphIssue[] };
+  'ai.draft': { flow: Scenario | Workflow | Pipeline; issues: GraphIssue[] };
   'sample.install': { scenarioIds: string[] };
+}
+
+export interface StreamStatus {
+  pipelineId: string;
+  name: string;
+  runId: string;
+  state: 'starting' | 'running' | 'waiting' | 'draining' | 'stopped' | 'failed' | 'restarting';
+  reason: string;
+  startedAt: number;
+  restarts: number;
+  counters: {
+    read: number;
+    delivered: number;
+    filtered: number;
+    duplicates: number;
+    dead: number;
+    retries: number;
+    dropped: number;
+    reconnects: number;
+  };
+  /** Delivered and read during the last second. */
+  perSecond: number;
+  readPerSecond: number;
+  inFlight: number;
+  lag: number;
+  partitions: number;
+  queues: Record<string, { size: number; peak: number; limit: number }>;
+  p50: number;
+  p95: number;
+  p99: number;
+  busy: number;
+  heapMb: number;
+  workers: number;
+}
+export interface DeadLetterRow {
+  id: number;
+  ts: number;
+  nodeId: string;
+  error: string;
+  attempts: number;
+  status: 'dead' | 'retry' | 'busy';
+  origin: string;
+  payload: unknown;
+  headers: Record<string, string>;
+  address: string;
+  correlationId: string;
+  eventTs: number;
+}
+export interface StationView {
+  id: string;
+  name: string;
+  kind: Station['kind'];
+  state: 'idle' | 'busy' | 'blocked' | 'down' | 'waiting';
+  inside: number;
+  capacity: number;
+  done: number;
+  rejected: number;
+  failures: number;
+  busy: number;
+  down: number;
+  blocked: number;
+}
+export interface LineStatus {
+  lineId: string;
+  name: string;
+  runId: string;
+  startedAt: number;
+  items: number;
+  created: number;
+  finished: number;
+  rejected: number;
+  inside: number;
+  avgLeadMs: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+  lastError: string;
+  stations: StationView[];
+}
+export interface LoadStatus {
+  loadTestId: string;
+  name: string;
+  runId: string;
+  startedAt: number;
+  durationMs: number;
+  finishing: boolean;
+  figures: {
+    sent: number;
+    ok: number;
+    failed: number;
+    behindMs: number;
+    inFlight: number;
+    peakInFlight: number;
+    seconds: number;
+    rate: number;
+    peakRate: number;
+    p50: number;
+    p95: number;
+    p99: number;
+    max: number;
+    errorRate: number;
+    received: number;
+    lost: number;
+    duplicates: number;
+    e2eP95: number;
+    e2eP99: number;
+  };
+  perSecond: number;
+  recentP95: number;
+  recentP99: number;
+  errors: { text: string; count: number }[];
+}
+export interface ProcessView {
+  name: string;
+  /** Percent of one core. */
+  cpu: number;
+  memoryMb: number;
+}
+/** What is going on at one moment, sent to the UI every second. */
+export interface MonitorSnapshot {
+  ts: number;
+  processes: ProcessView[];
+  engine: { busy: number; heapMb: number };
+  scenarios: { active: number; waiting: number };
+  workflows: { active: number; waiting: number; started: number; passed: number; failed: number; perSecond: number };
+  streams: StreamStatus[];
+  lines: LineStatus[];
+  loads: LoadStatus[];
+  endpoints: number;
+}
+/** One point of a curve. */
+export type MetricPoint = { ts: number } & Record<string, number>;
+
+export interface PluginInfo {
+  name: string;
+  protocol: string;
+  enabled: boolean;
+  version: string;
+  label: string;
+  description: string;
+  author: string;
+  operations: string[];
+  problem: string;
 }
 
 export interface NodeProgress {
@@ -170,17 +422,32 @@ export interface NodeProgress {
 }
 export interface Events {
   'run.progress': { runId: string; nodes: Record<string, NodeProgress>; messages: number; elapsedMs: number };
-  'run.finished': { runId: string; status: RunStatus; error: string };
+  'run.finished': { runId: string; kind: RunKind; status: RunStatus; error: string };
+  'settings.changed': Settings;
+  monitor: MonitorSnapshot;
+  /** A stream of the app that could not start yet. */
+  'pipeline.problem': { pipelineId: string; error: string };
+  /** A schedule that could not start its workflow. */
+  'workflow.schedule': { workflowId: string; error: string };
   'endpoint.status': { channelId: string; side: 'peer' | 'system'; state: string; reason: string };
   'host.status': { state: 'ready' | 'restarting' | 'failed'; reason: string };
 }
 export type EventName = keyof Events;
-export const EVENT_NAMES: EventName[] = ['run.progress', 'run.finished', 'endpoint.status', 'host.status'];
+export const EVENT_NAMES: EventName[] = [
+  'run.progress',
+  'run.finished',
+  'workflow.schedule',
+  'pipeline.problem',
+  'monitor',
+  'settings.changed',
+  'endpoint.status',
+  'host.status',
+];
 
 export type IpcResult<T> =
   { ok: true; data: T } | { ok: false; error: { code: string; message: string; issues?: unknown } };
 
-export interface WorkbenchApi {
+export interface FlowCraftApi {
   invoke<K extends RequestName>(name: K, input: RequestInput<K>): Promise<IpcResult<Responses[K]>>;
   on<K extends EventName>(name: K, listener: (data: Events[K]) => void): () => void;
 }

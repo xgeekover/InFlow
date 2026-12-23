@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Events } from '../../src/shared/ipc.ts';
 import type { Channel } from '../../src/shared/model.ts';
 import { behavior, rule } from '../helpers/bench.ts';
+import { startControlPlane } from '../helpers/control-plane.ts';
 import { chain, graph } from '../helpers/graph.ts';
-import { startWorkbench } from '../helpers/workbench.ts';
 import { freePort, HOST } from '../helpers/worker-pool.ts';
 
-let w: Awaited<ReturnType<typeof startWorkbench>>;
+let w: Awaited<ReturnType<typeof startControlPlane>>;
 afterEach(async () => {
   await w?.stop();
 });
@@ -14,7 +14,7 @@ const eq = (left: string, right: string) => ({ left, op: 'eq', right });
 
 /** ERP → MES over REST, with MES reporting to a database in the hybrid test. */
 async function setup() {
-  w = await startWorkbench();
+  w = await startControlPlane();
   const port = freePort();
   await w.save('systems', { id: 'mes', name: 'MES', role: 'MES' });
   await w.save('systems', { id: 'db', name: 'DB', role: 'DB' });
@@ -54,7 +54,7 @@ const loopOf = (count: number, concurrency: number, body: Record<string, unknown
     ['s>l', 'l:body>a', 'a>l', 'l:done>v', 'v>e'],
   );
 
-describe('workbench', () => {
+describe('flowcraft', () => {
   it('runs, stores and explains a scenario', async () => {
     const { call } = await setup();
     await w.save('scenarios', { id: 'sc', name: 'Orders', graph: loopOf(20, 4, call) });
@@ -78,14 +78,14 @@ describe('workbench', () => {
       'system:out:response',
     ]);
     expect((await w.invoke('trace.query', { runId: r.runId, text: 'WO-7"' })).total).toBeGreaterThan(0);
-    expect(r.snapshot.scenario.name).toBe('Orders');
+    expect(r.snapshot.subject.name).toBe('Orders');
     await w.invoke('entity.remove', { kind: 'scenarios', id: 'sc' });
     expect((await w.invoke('run.list', {} as never)).total).toBe(1);
     await w.invoke('run.remove', { runId: r.runId });
     expect((await w.invoke('trace.query', { runId: r.runId })).total).toBe(0);
   });
 
-  it('refuses to start a broken scenario and a second run', async () => {
+  it('refuses to start a broken scenario', async () => {
     const { call } = await setup();
     await w.save('scenarios', {
       id: 'bad',
@@ -95,13 +95,25 @@ describe('workbench', () => {
     await expect(w.invoke('run.start', { scenarioId: 'bad', environmentId: 'sim' })).rejects.toMatchObject({
       code: 'invalidScenario',
     });
-    await w.save('scenarios', { id: 'slow', name: 'Slow', graph: chain({ d: ['delay', { ms: 60_000 }] }) });
-    const { runId } = await w.invoke('run.start', { scenarioId: 'slow', environmentId: 'sim' });
-    await expect(w.invoke('run.start', { scenarioId: 'slow', environmentId: 'sim' })).rejects.toMatchObject({
-      code: 'busy',
-    });
-    await w.invoke('run.cancel', { runId });
-    expect((await w.finished(runId)).status).toBe('cancelled');
+  });
+
+  it('runs scenarios side by side, but one after the other on the same channel', async () => {
+    const { call } = await setup();
+    const slow = (extra: Parameters<typeof chain>[0]) => chain({ d: ['delay', { ms: 600 }], ...extra });
+    await w.save('scenarios', { id: 'a', name: 'A', graph: slow({ x: ['action', call] }) });
+    await w.save('scenarios', { id: 'b', name: 'B', graph: slow({ x: ['action', call] }) });
+    await w.save('scenarios', { id: 'c', name: 'C', graph: slow({}) });
+    const start = async (scenarioId: string) =>
+      (await w.invoke('run.start', { scenarioId, environmentId: 'sim' })).runId;
+    const [a, b, c] = [await start('a'), await start('b'), await start('c')];
+    await Promise.all([w.finished(a), w.finished(c)]);
+    expect((await w.invoke('run.get', { runId: b })).run.status).toBe('running');
+    const next = await start('a');
+    expect((await w.invoke('run.get', { runId: next })).run.status).toBe('queued');
+    await w.invoke('run.cancel', { runId: next });
+    expect((await w.finished(next)).status).toBe('cancelled');
+    expect((await w.finished(b)).status).toBe('passed');
+    expect((await w.invoke('trace.query', { runId: b })).total).toBe(4);
   });
 
   it('shares a manually started simulator with a run and keeps it afterwards', async () => {
@@ -123,8 +135,8 @@ describe('workbench', () => {
   it('uses the same scenario against a real server', async () => {
     const { call, port } = await setup();
     await w.save('scenarios', { id: 'sc', name: 'Orders', graph: chain({ a: ['action', call] }) });
-    // Another workbench plays the real MES, in its own Workers and with its own database.
-    const other = await startWorkbench();
+    // Another control plane plays the real MES, in its own Workers and with its own database.
+    const other = await startControlPlane();
     try {
       await other.save('systems', { id: 'mes', name: 'MES', role: 'MES' });
       await other.save('channels', (await w.invoke('entity.list', { kind: 'channels' }))[0] as never);
@@ -154,7 +166,7 @@ describe('workbench', () => {
       systemId: 'db',
       name: 'PG',
       protocol: 'postgresql',
-      realConfig: { host: HOST, database: 'workbench', user: 'postgres', password: { $secret: 'pw' } },
+      realConfig: { host: HOST, database: 'flowcraft', user: 'postgres', password: { $secret: 'pw' } },
     });
     await w.save('environments', {
       id: 'hy',
@@ -223,16 +235,16 @@ describe('workbench', () => {
     const problems = async (runId: string) =>
       (await w.invoke('run.steps', { runId, status: 'failed' })).items.map((s) => `${s.label}: ${s.message}`);
     it('runs without any server', async () => {
-      w = await startWorkbench();
+      w = await startControlPlane();
       const { scenarioIds } = await w.invoke('sample.install', null);
-      expect(scenarioIds).toHaveLength(3);
-      for (const id of ['smp-sc-flow', 'smp-sc-fault']) {
+      expect(scenarioIds).toHaveLength(4);
+      for (const id of ['smp-sc-flow', 'smp-sc-fault', 'smp-sc-factory']) {
         const r = await w.execute(id, 'smp-env-sim');
         expect({ id, error: r.error, problems: await problems(r.runId) }).toEqual({ id, error: '', problems: [] });
       }
     });
     it('runs against a real Kafka and database', async () => {
-      w = await startWorkbench();
+      w = await startControlPlane();
       await w.invoke('sample.install', null);
       w.secrets.set('pw', 'wb_test_Pw1');
       const channels = (await w.invoke('entity.list', { kind: 'channels' })) as Channel[];
@@ -256,6 +268,8 @@ describe('workbench', () => {
     await w.storage.createRun(
       {
         id: 'x',
+        kind: 'scenario',
+        origin: '',
         scenarioId: 's',
         scenarioName: 's',
         environmentId: 'e',
@@ -269,7 +283,7 @@ describe('workbench', () => {
       {},
     );
     await w.stop();
-    w = await startWorkbench(w.dir);
+    w = await startControlPlane(w.dir);
     expect(await w.invoke('entity.list', { kind: 'channels' })).toHaveLength(1);
     expect((await w.invoke('run.get', { runId: 'x' })).run.status).toBe('aborted');
   });

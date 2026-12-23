@@ -1,5 +1,14 @@
 /** Workers sit next to the bundled host in a build, and in `workers/` when run from source. */
-export function workerUrl(name: 'endpoint-worker' | 'storage-worker' | 'report-worker'): URL {
+export function workerUrl(
+  name:
+    | 'endpoint-worker'
+    | 'storage-worker'
+    | 'report-worker'
+    | 'exec-worker'
+    | 'pipeline-worker'
+    | 'line-worker'
+    | 'load-worker',
+): URL {
   return import.meta.url.endsWith('.ts')
     ? new URL(`./workers/${name}.ts`, import.meta.url)
     : new URL(`../${name}.js`, chunkBase());

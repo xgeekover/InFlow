@@ -1,5 +1,17 @@
 /** Dot paths with array indexes: `order.items[0].id` or `order.items.0.id`. */
 export function parsePath(path: string): string[] {
+  // The same few paths are looked up for every message.
+  let keys = known.get(path);
+  if (!keys) {
+    keys = split(path);
+    if (known.size >= 2000) known.clear();
+    known.set(path, keys);
+  }
+  return keys;
+}
+const known = new Map<string, string[]>();
+
+function split(path: string): string[] {
   return path
     .replace(/^\$\.?/, '')
     .replace(/\[(\d+)\]/g, '.$1')

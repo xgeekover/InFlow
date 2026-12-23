@@ -61,7 +61,7 @@ jobs:
       - run: node tools/self-check.mjs
       - uses: actions/upload-artifact@v7
         with:
-          name: workbench-${{ matrix.target }}
+          name: flowcraft-${{ matrix.target }}
           path: |
             dist/*.exe
             dist/*.dmg

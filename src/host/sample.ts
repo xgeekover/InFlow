@@ -5,14 +5,18 @@ import {
   Environment,
   FlowGraph,
   InterfaceDef,
+  Line,
+  LoadTest,
   Mapping,
   MessageSchema,
   type NodeKind,
+  Pipeline,
   Scenario,
   System,
+  Workflow,
 } from '../shared/model.ts';
 
-/** A working factory to start from. Everything runs on this PC except the third scenario. */
+/** A working factory to start from. Everything runs on this PC except the scenario with a real Kafka and database. */
 
 type NodeSpec = [kind: NodeKind, label: string, step: number, lane: number, data?: Record<string, unknown>];
 function graph(nodes: Record<string, NodeSpec>, edges: string[]): FlowGraph {
@@ -46,6 +50,7 @@ const systems = [
   { id: 'smp-mes', name: 'MES', role: 'MES', description: '작업지시를 접수하는 시스템' },
   { id: 'smp-robot', name: 'Robot Cell', role: 'ROBOT', description: '작업을 받아 수행하고 완료를 알리는 로봇' },
   { id: 'smp-plc', name: 'Line PLC', role: 'PLC', description: '라인 상태를 OPC UA로 제공하는 설비' },
+  { id: 'smp-cell', name: '조립 설비', role: 'PLC', description: '가상 라인의 설비들이 신호를 내보내는 곳' },
   { id: 'smp-db', name: 'Result DB', role: 'DB', description: '실적을 저장하는 데이터베이스' },
 ].map((s) => System.parse(s));
 
@@ -67,6 +72,22 @@ const channels = [
               '{\n  "orderNo": "{{request.payload.orderNo}}",\n  "line": "L1",\n  "qty": {{request.payload.qty}},\n  "status": "RELEASED"\n}',
           },
         ]),
+        rule('r2', '생산 현황', 'GET /production', [
+          {
+            type: 'reply',
+            status: '200',
+            payload:
+              '[\n  {"line": "L1", "item": "DOOR-FR", "good": 118, "bad": 3},\n  {"line": "L2", "item": "DOOR-RR", "good": 96, "bad": 1}\n]',
+          },
+        ]),
+        rule('r3', '품질 보류', 'POST /holds', [
+          {
+            type: 'reply',
+            status: '201',
+            payload: '{"holdNo": "H-{{$seq 5}}", "itemId": "{{request.payload.itemId}}"}',
+          },
+        ]),
+        rule('r4', '부하 시험용', 'POST /echo', [{ type: 'reply', status: '200', payload: '{"ok": true}' }]),
       ],
     },
   },
@@ -82,6 +103,7 @@ const channels = [
         rule('r1', '실적 접수', 'POST /results', [
           { type: 'reply', status: '200', payload: '{"accepted": true, "orderNo": "{{request.payload.orderNo}}"}' },
         ]),
+        rule('r2', '완성 실적', 'POST /finished', [{ type: 'reply', status: '200', payload: '{"accepted": true}' }]),
       ],
     },
   },
@@ -148,6 +170,15 @@ const channels = [
     },
   },
   {
+    id: 'smp-cell-ws',
+    systemId: 'smp-cell',
+    name: '설비 신호',
+    protocol: 'websocket',
+    realConfig: { url: '{{env.CELL_URL}}' },
+    virtualConfig: { host: '127.0.0.1', port: 18085, path: '/cell' },
+    correlation: { source: 'payload', key: 'itemId' },
+  },
+  {
     id: 'smp-mes-kafka',
     systemId: 'smp-mes',
     name: 'MES 이벤트',
@@ -203,8 +234,8 @@ const channels = [
     systemId: 'smp-db',
     name: '실적 DB',
     protocol: 'postgresql',
-    realConfig: { host: '{{env.DB_HOST}}', port: 5432, database: 'workbench', user: 'postgres' },
-    virtualConfig: { host: '127.0.0.1', port: 5432, database: 'workbench', user: 'postgres' },
+    realConfig: { host: '{{env.DB_HOST}}', port: 5432, database: 'flowcraft', user: 'postgres' },
+    virtualConfig: { host: '127.0.0.1', port: 5432, database: 'flowcraft', user: 'postgres' },
     correlation: { source: 'none', key: '' },
   },
 ].map((c) => Channel.parse(c));
@@ -299,6 +330,7 @@ const variables = {
   MES_URL: 'http://127.0.0.1:18081/api',
   ERP_URL: 'http://127.0.0.1:18082/erp',
   ROBOT_URL: 'ws://127.0.0.1:18083/robot',
+  CELL_URL: 'ws://127.0.0.1:18085/cell',
   PLC_URL: 'opc.tcp://127.0.0.1:48401/UA/Line1',
   KAFKA: '127.0.0.1:9092',
   DB_HOST: '127.0.0.1',
@@ -315,11 +347,237 @@ const environments = [
       'smp-mes': 'virtual',
       'smp-robot': 'virtual',
       'smp-plc': 'virtual',
+      'smp-cell': 'virtual',
     },
     variables,
   },
   { id: 'smp-env-real', name: '전부 실제', mode: 'real', variables },
 ].map((e) => Environment.parse(e));
+
+const workflows = [
+  {
+    id: 'smp-wf-hold',
+    name: '품질 이상 처리',
+    description: '스트림이 불량을 알리면 시작합니다. 제품마다 MES에 보류를 걸고 파일에 기록합니다.',
+    maxConcurrent: 4,
+    output: '{"held": {{input.count}}}',
+    graph: graph(
+      {
+        start: ['start', '시작', 0, 0],
+        each: ['loop', '불량 제품마다', 1, 0, { kind: 'each', list: '{{input.events}}', newCorrelation: false }],
+        hold: [
+          'action',
+          'MES 보류 등록',
+          2,
+          1,
+          {
+            channelId: 'smp-mes-api',
+            operation: 'request',
+            address: '/holds',
+            params: { method: 'POST' },
+            payload: '{"itemId": "{{loop.item.payload.itemId}}", "station": "{{loop.item.payload.station}}"}',
+            retry: { attempts: 5, delayMs: 500, backoff: 2 },
+            assertions: [eq('status', '201', '보류 등록')],
+            saveAs: 'hold',
+          },
+        ],
+        log: [
+          'file',
+          '기록 남기기',
+          3,
+          1,
+          {
+            operation: 'append',
+            format: 'csv',
+            path: 'holds/{{$now yyyyMMdd}}.csv',
+            content:
+              '[{"time": "{{$now yyyy-MM-dd HH:mm:ss}}", "itemId": "{{loop.item.payload.itemId}}", "holdNo": "{{hold.payload.holdNo}}"}]',
+          },
+        ],
+        end: ['end', '끝', 2, 0],
+      },
+      ['start>each', 'each:body>hold', 'hold>log', 'log>each', 'each:done>end'],
+    ),
+  },
+  {
+    id: 'smp-wf-daily',
+    name: '일일 생산 보고',
+    description: 'MES에서 생산 현황을 조회해 Excel로 만들고 ERP에 보냅니다. 스케줄을 켜면 매일 08시에 실행됩니다.',
+    schedules: [{ id: 'smp-sched', enabled: false, kind: 'cron', cron: '0 8 * * *', missed: 'once' }],
+    graph: graph(
+      {
+        start: ['start', '시작', 0, 0],
+        get: [
+          'action',
+          '생산 현황 조회',
+          1,
+          0,
+          {
+            channelId: 'smp-mes-api',
+            operation: 'request',
+            address: '/production',
+            params: { method: 'GET' },
+            assertions: [eq('status', '200')],
+            saveAs: 'production',
+          },
+        ],
+        fork: ['fork', '동시에', 2, 0],
+        file: [
+          'file',
+          'Excel 만들기',
+          3,
+          0,
+          {
+            operation: 'write',
+            format: 'xlsx',
+            path: 'daily/{{$now yyyyMMdd}}.xlsx',
+            content: '{{production.payload}}',
+          },
+        ],
+        erp: [
+          'action',
+          'ERP에 보내기',
+          3,
+          1,
+          {
+            channelId: 'smp-erp-api',
+            operation: 'request',
+            address: '/finished',
+            params: { method: 'POST' },
+            payload: '{{production.payload}}',
+            retry: { attempts: 5, delayMs: 1000, backoff: 2 },
+            assertions: [eq('payload.accepted', 'true')],
+          },
+        ],
+        join: ['join', '모으기', 4, 0],
+        end: ['end', '끝', 5, 0],
+      },
+      ['start>get', 'get>fork', 'fork>file', 'fork>erp', 'file>join', 'erp>join', 'join>end'],
+    ),
+  },
+].map((w) => Workflow.parse(w));
+
+const pipelines = [
+  {
+    id: 'smp-pl-cell',
+    name: '설비 신호 처리',
+    description:
+      '설비 신호를 계속 받아 완성 실적은 ERP로 보내고, 공정별 작업 수를 집계하고, 불량이 나오면 업무 흐름을 시작합니다.',
+    traceSample: 1,
+    graph: graph(
+      {
+        in: ['source', '설비 신호 받기', 0, 1, { channelId: 'smp-cell-ws' }],
+        finished: ['filter', '완성만', 1, 0, { when: { items: [eq('payload.event', 'finished')] } }],
+        once: ['dedupe', '한 번만', 2, 0, { key: 'payload.itemId' }],
+        erp: [
+          'sink',
+          'ERP 실적',
+          3,
+          0,
+          {
+            channelId: 'smp-erp-api',
+            operation: 'request',
+            address: '/finished',
+            params: { method: 'POST' },
+            payload: '{"itemId": "{{payload.itemId}}", "line": "{{payload.line}}"}',
+            retry: { attempts: 10, delayMs: 200, backoff: 1.5 },
+          },
+        ],
+        work: ['filter', '작업 끝만', 1, 1, { when: { items: [eq('payload.event', 'done')] } }],
+        count: ['window', '공정별 2초 집계', 2, 1, { key: 'payload.station', by: 'time', ms: 2000 }],
+        mes: [
+          'sink',
+          'MES에 집계 보내기',
+          3,
+          1,
+          {
+            channelId: 'smp-mes-api',
+            operation: 'request',
+            address: '/echo',
+            params: { method: 'POST' },
+            payload: '{{payload}}',
+          },
+        ],
+        bad: ['filter', '불량만', 1, 2, { when: { items: [eq('payload.event', 'reject')] } }],
+        hold: ['trigger', '품질 이상 처리 시작', 2, 2, { workflowId: 'smp-wf-hold', batchSize: 10, lingerMs: 500 }],
+      },
+      ['in>finished', 'finished>once', 'once>erp', 'in>work', 'work>count', 'count>mes', 'in>bad', 'bad>hold'],
+    ),
+  },
+].map((p) => Pipeline.parse(p));
+
+const signal = (on: string, event = '') => ({
+  on,
+  channelId: 'smp-cell-ws',
+  actor: 'system',
+  operation: 'send',
+  ...(event
+    ? { payload: `{"event": "${event}", "line": "{{line}}", "station": "{{station.name}}", "itemId": "{{itemId}}"}` }
+    : {}),
+});
+const lines = [
+  {
+    id: 'smp-ln-door',
+    name: '문짝 조립 라인 L1',
+    description: '설비 16대가 동시에 움직이며 신호를 냅니다. 용접 로봇은 고장나고, 검사에서는 불량이 나옵니다.',
+    items: 40,
+    speed: 5,
+    itemId: 'DOOR-{{$seq 5}}',
+    attributes: { item: 'DOOR-FR' },
+    stations: (
+      [
+        ['투입', 'source', 1000],
+        ['Conveyor 1', 'conveyor', 1500, { capacity: 4 }],
+        ['프레스', 'machine', 900],
+        ['Conveyor 2', 'conveyor', 1500, { capacity: 4 }],
+        ['용접 Robot 1', 'robot', 1800, { capacity: 2, mtbfMs: 40_000, mttrMs: 4000 }],
+        ['용접 Robot 2', 'robot', 1700, { capacity: 2 }],
+        ['중간 Buffer', 'buffer', 200, { capacity: 10 }],
+        ['Sealing', 'machine', 900],
+        ['Conveyor 3', 'conveyor', 1500, { capacity: 4 }],
+        ['도장', 'machine', 2400, { capacity: 3 }],
+        ['건조로', 'machine', 6000, { capacity: 8, jitter: 0 }],
+        ['Conveyor 4', 'conveyor', 1500, { capacity: 4 }],
+        ['Hinge 조립', 'robot', 900],
+        ['Vision 검사', 'inspection', 600, { rejectRate: 0.08 }],
+        ['Conveyor 5', 'conveyor', 1500, { capacity: 4 }],
+        ['배출', 'sink', 1],
+      ] as const
+    ).map(([name, kind, cycleMs, more = {}], i) => ({
+      id: `st${i + 1}`,
+      name,
+      kind,
+      cycleMs,
+      ...more,
+      events:
+        kind === 'machine' || kind === 'robot'
+          ? [signal('done'), signal('down'), signal('up')]
+          : kind === 'inspection'
+            ? [signal('done'), signal('reject')]
+            : kind === 'sink'
+              ? [signal('enter', 'finished')]
+              : [],
+    })),
+  },
+].map((l) => Line.parse(l));
+
+const loadTests = [
+  {
+    id: 'smp-ld-mes',
+    name: 'MES API 초당 1,000건',
+    description: '5초 동안 올리고 10초 동안 유지합니다. 도착한 건수를 세어 유실과 중복을 확인합니다.',
+    channelId: 'smp-mes-api',
+    operation: 'request',
+    address: '/echo',
+    params: { method: 'POST' },
+    stages: [
+      { seconds: 5, rate: 1000 },
+      { seconds: 10, rate: 1000 },
+    ],
+    measure: { channelId: 'smp-mes-api', address: 'POST /echo', waitMs: 2000 },
+    limits: { minRate: 700, maxP95Ms: 200, maxErrorRate: 0 },
+  },
+].map((l) => LoadTest.parse(l));
 
 const scenarios = [
   {
@@ -508,10 +766,73 @@ const scenarios = [
     ),
   },
   {
-    id: 'smp-sc-hybrid',
-    name: '3. 실제 Kafka·DB와 가상 시스템',
+    id: 'smp-sc-factory',
+    name: '3. 가상 라인과 스트림, ERP 단절',
     description:
-      '실제 Kafka와 PostgreSQL에 연결하고 ERP·MES·Robot은 Workbench가 대신합니다. 로컬 서버 실행과 실적 DB 비밀번호 입력이 필요합니다.',
+      '설비 16대가 움직이는 가상 라인의 신호를 스트림이 처리합니다. 중간에 ERP가 2초 끊겨도 완성 실적이 모두 도착하는지 확인합니다.',
+    graph: graph(
+      {
+        start: ['start', '시작', 0, 0],
+        stream: ['pipeline', '스트림 시작', 1, 0, { pipelineId: 'smp-pl-cell', action: 'start' }],
+        line: ['line', '라인 가동', 2, 0, { lineId: 'smp-ln-door', action: 'start' }],
+        wait: ['delay', '제품이 나올 때까지', 3, 0, { ms: 5000 }],
+        cut: [
+          'pipeline',
+          'ERP 2초 단절',
+          4,
+          0,
+          { pipelineId: 'smp-pl-cell', action: 'fault', targetNodeId: 'erp', spec: { kind: 'disconnect', ms: 2000 } },
+        ],
+        made: [
+          'line',
+          '모두 만들 때까지',
+          5,
+          0,
+          {
+            lineId: 'smp-ln-door',
+            action: 'wait',
+            timeoutMs: 120_000,
+            assertions: [eq('payload.created', '40', '모두 투입'), eq('payload.failed', '0', '신호 전송 실패 없음')],
+            saveAs: 'made',
+          },
+        ],
+        drain: [
+          'pipeline',
+          '밀린 이벤트 처리',
+          6,
+          0,
+          {
+            pipelineId: 'smp-pl-cell',
+            action: 'drain',
+            assertions: [eq('payload.dead', '0', 'DLQ 없음'), eq('payload.dropped', '0', '버린 이벤트 없음')],
+          },
+        ],
+        count: [
+          'verify',
+          '완성품과 ERP 실적 비교',
+          7,
+          0,
+          {
+            fromChannelId: 'smp-cell-ws',
+            fromSide: 'emitted',
+            fromKey: 'itemId',
+            fromWhere: { items: [eq('payload.event', 'finished')] },
+            toChannelId: 'smp-erp-api',
+            toSide: 'received',
+            toAddress: 'POST /finished',
+            toKey: 'itemId',
+          },
+        ],
+        end: ['end', '끝', 8, 0],
+      },
+      ['start>stream', 'stream>line', 'line>wait', 'wait>cut', 'cut>made', 'made>drain', 'drain>count', 'count>end'],
+    ),
+  },
+  {
+    id: 'smp-sc-hybrid',
+    name: '4. 실제 Kafka·DB와 가상 시스템',
+    description:
+      '실제 Kafka와 PostgreSQL에 연결하고 ERP·MES·Robot은 FlowCraft가 대신합니다. 로컬 서버 실행과 실적 DB 비밀번호 입력이 필요합니다.',
     graph: graph(
       {
         start: ['start', '시작', 0, 0],
@@ -625,5 +946,9 @@ export const SAMPLE: [EntityKind, EntityOf<EntityKind>[]][] = [
   ['mappings', mappings],
   ['interfaces', interfaces],
   ['environments', environments],
+  ['workflows', workflows],
+  ['pipelines', pipelines],
+  ['lines', lines],
+  ['loadTests', loadTests],
   ['scenarios', scenarios],
 ];

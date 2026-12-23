@@ -10,6 +10,11 @@ export function maskHeaders(headers: Record<string, string>): Record<string, str
   return Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, SENSITIVE_HEADER.test(k) ? HIDDEN : v]));
 }
 
+/** Headers without those that carry credentials. For messages that are kept on disk. */
+export function maskHeadersOut(headers: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(headers).filter(([k]) => !SENSITIVE_HEADER.test(k)));
+}
+
 /** The forms in which a password turns up on the wire or in an echoed message. */
 function formsOf(secret: string, users: string[]): string[] {
   const base64 = (s: string) => Buffer.from(s).toString('base64');

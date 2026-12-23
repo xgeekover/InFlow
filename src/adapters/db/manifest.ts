@@ -17,6 +17,14 @@ function dbManifest(
     sharedMedium: false,
     headers: false,
     payload: 'native',
+    source: {
+      kind: 'poll',
+      partitions: false,
+      listens: false,
+      connects: true,
+      waits: true,
+      named: bindHint.includes('{'),
+    },
     reply: 'send',
     systemOperation: '',
     clientFields: [

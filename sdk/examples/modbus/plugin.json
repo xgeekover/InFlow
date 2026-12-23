@@ -1,0 +1,115 @@
+{
+  "name": "modbus",
+  "version": "1.0.0",
+  "label": "Modbus TCP",
+  "description": "Holding registers of a PLC over Modbus TCP: read (3), write one (6), write several (16). The simulated PLC keeps its registers in memory.",
+  "author": "FlowCraft SDK example",
+  "entry": "index.mjs",
+  "adapter": {
+    "simulator": "server",
+    "sharedMedium": false,
+    "headers": false,
+    "payload": "native",
+    "reply": "return",
+    "systemOperation": "set",
+    "clientFields": [
+      {
+        "key": "host",
+        "label": { "ko": "주소", "en": "Host" },
+        "type": "string",
+        "required": true,
+        "default": "127.0.0.1"
+      },
+      {
+        "key": "port",
+        "label": { "ko": "포트", "en": "Port" },
+        "type": "number",
+        "required": true,
+        "default": 502,
+        "min": 1,
+        "max": 65535
+      },
+      {
+        "key": "unitId",
+        "label": { "ko": "Unit ID", "en": "Unit ID" },
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 255
+      },
+      {
+        "key": "connectTimeoutMs",
+        "label": { "ko": "접속 제한시간(ms)", "en": "Connect timeout (ms)" },
+        "type": "number",
+        "default": 5000,
+        "min": 100,
+        "max": 120000
+      }
+    ],
+    "simulatorFields": [
+      {
+        "key": "host",
+        "label": { "ko": "여는 주소", "en": "Listen address" },
+        "type": "string",
+        "required": true,
+        "default": "127.0.0.1"
+      },
+      {
+        "key": "port",
+        "label": { "ko": "포트", "en": "Port" },
+        "type": "number",
+        "required": true,
+        "default": 1502,
+        "min": 1,
+        "max": 65535
+      },
+      {
+        "key": "size",
+        "label": { "ko": "Register 수", "en": "Registers" },
+        "type": "number",
+        "default": 1000,
+        "min": 1,
+        "max": 65536
+      }
+    ],
+    "operations": [
+      {
+        "name": "read",
+        "label": { "ko": "Register 읽기", "en": "Read registers" },
+        "actors": ["peer"],
+        "addressLabel": { "ko": "시작 번호", "en": "First register" },
+        "addressPlaceholder": "100",
+        "hasPayload": false,
+        "params": [
+          {
+            "key": "count",
+            "label": { "ko": "개수", "en": "Count" },
+            "type": "number",
+            "default": 1,
+            "min": 1,
+            "max": 125
+          }
+        ]
+      },
+      {
+        "name": "write",
+        "label": { "ko": "Register 쓰기", "en": "Write registers" },
+        "actors": ["peer"],
+        "addressLabel": { "ko": "시작 번호", "en": "First register" },
+        "addressPlaceholder": "100",
+        "hasPayload": true,
+        "params": []
+      },
+      {
+        "name": "set",
+        "label": { "ko": "가상 PLC의 값 바꾸기", "en": "Change a value of the simulated PLC" },
+        "actors": ["system"],
+        "addressLabel": { "ko": "시작 번호", "en": "First register" },
+        "addressPlaceholder": "100",
+        "hasPayload": true,
+        "params": []
+      }
+    ]
+  },
+  "peer": { "host": "127.0.0.1", "port": "{{port}}" }
+}

@@ -3,7 +3,7 @@ import mysql from 'mysql2/promise';
 import type { Config, ProtocolAdapter } from '../../core/port.ts';
 import { tlsOptions } from '../fields.ts';
 import { mariadbManifest } from './manifest.ts';
-import { DbEndpoint, type Driver, numberOf, positional } from './shared.ts';
+import { type Binds, DbEndpoint, type Driver, numberOf, positional, untilAborted, wallTime } from './shared.ts';
 
 class MariadbDriver implements Driver {
   private readonly pool: mysql.Pool;
@@ -18,8 +18,13 @@ class MariadbDriver implements Driver {
       connectionLimit: numberOf(config, 'poolSize', 8),
       connectTimeout: numberOf(config, 'connectTimeoutMs', 5000),
       supportBigNumbers: true,
-      dateStrings: false,
-      timezone: 'Z',
+      // As text, because a JavaScript date has no microseconds.
+      dateStrings: true,
+      typeCast: (field, next) => {
+        if (field.type !== 'DATETIME' && field.type !== 'TIMESTAMP') return next();
+        const text = next() as string | null;
+        return text === null ? null : wallTime(text);
+      },
       ...(config.tls ? { ssl: { ...tlsOptions(config), verifyIdentity: config.tlsVerify !== false } } : {}),
     });
   }
@@ -28,6 +33,32 @@ class MariadbDriver implements Driver {
   }
   async close() {
     await this.pool.end();
+  }
+  async batch(sql: string, list: Binds[], signal: AbortSignal) {
+    const connection = await this.pool.getConnection();
+    let broken = false;
+    const cancel = () => {
+      broken = true;
+      connection.destroy();
+    };
+    if (signal.aborted) cancel();
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      signal.throwIfAborted();
+      await connection.beginTransaction();
+      try {
+        for (const b of list) await untilAborted(connection.execute(sql, positional(b) as string[]), signal);
+        await connection.commit();
+      } catch (e) {
+        if (!broken) await connection.rollback().catch(cancel);
+        throw e;
+      }
+    } catch (e) {
+      throw signal.aborted ? signal.reason : e;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      if (!broken) connection.release();
+    }
   }
   async run(
     sql: string,

@@ -1,4 +1,14 @@
-import type { Definitions, Environment, FlowEdge, FlowGraph, FlowNode, Scenario } from '../shared/model.ts';
+import {
+  type Definitions,
+  type Environment,
+  type FlowEdge,
+  type FlowGraph,
+  type FlowNode,
+  type GraphType,
+  KINDS,
+  type Pipeline,
+  type Scenario,
+} from '../shared/model.ts';
 import { bindingOf } from './mode.ts';
 import { type AdapterManifest, correlates } from './port.ts';
 
@@ -27,7 +37,16 @@ export interface GraphIssue {
     | 'systemActorOnReal'
     | 'noSimulator'
     | 'faultSpecMissing'
-    | 'noCorrelation';
+    | 'noCorrelation'
+    | 'wrongKind'
+    | 'noSource'
+    | 'noSink'
+    | 'streamCycle'
+    | 'notASource'
+    | 'workersNeedPartitions'
+    | 'stateNeedsOneWorker'
+    | 'noKey'
+    | 'selfCall';
   detail?: string;
 }
 
@@ -46,7 +65,25 @@ export const OUTPUTS: Record<FlowNode['kind'], string[]> = {
   fork: ['out'],
   join: ['out'],
   loop: ['body', 'done'],
+  file: ['out'],
+  workflow: ['out'],
+  pipeline: ['out'],
+  line: ['out'],
+  load: ['out'],
+  source: ['out'],
+  filter: ['out'],
+  transform: ['out'],
+  route: ['true', 'false'],
+  dedupe: ['out'],
+  window: ['out'],
+  throttle: ['out'],
+  sink: [],
+  trigger: [],
 };
+/** Steps that may fail for reasons outside the flow can have a second way out, taken when they do. */
+export const FAILABLE: FlowNode['kind'][] = ['action', 'file', 'workflow', 'map'];
+export const outputsOf = (kind: FlowNode['kind']): string[] =>
+  FAILABLE.includes(kind) ? [...OUTPUTS[kind], 'error'] : OUTPUTS[kind];
 
 /** Names a check uses for the last result. A variable with the same name would never be seen. */
 export const RESERVED = new Set([
@@ -62,6 +99,8 @@ export const RESERVED = new Set([
   'run',
   'loop',
   'correlationId',
+  'input',
+  'error',
 ]);
 
 export class GraphIndex {
@@ -94,15 +133,18 @@ interface Reach {
   closed: Set<string>;
 }
 
-export function validateGraph(graph: FlowGraph): GraphIssue[] {
+export function validateGraph(graph: FlowGraph, type: GraphType = 'scenario'): GraphIssue[] {
   const issues: GraphIssue[] = [];
+  const allowed: readonly string[] = KINDS[type];
+  for (const n of graph.nodes)
+    if (!allowed.includes(n.kind)) issues.push({ nodeId: n.id, severity: 'error', code: 'wrongKind', detail: n.kind });
   const index = new GraphIndex(graph);
   const starts = graph.nodes.filter((n) => n.kind === 'start');
   if (starts.length === 0) issues.push({ nodeId: null, severity: 'error', code: 'noStart' });
   for (const extra of starts.slice(1)) issues.push({ nodeId: extra.id, severity: 'error', code: 'manyStarts' });
   for (const e of graph.edges) {
     const source = index.nodes.get(e.source);
-    if (!source || !index.nodes.has(e.target) || !OUTPUTS[source.kind].includes(e.handle))
+    if (!source || !index.nodes.has(e.target) || !outputsOf(source.kind).includes(e.handle))
       issues.push({
         nodeId: source ? e.source : null,
         severity: 'error',
@@ -111,7 +153,7 @@ export function validateGraph(graph: FlowGraph): GraphIssue[] {
       });
   }
   for (const n of graph.nodes) {
-    for (const handle of OUTPUTS[n.kind]) {
+    for (const handle of outputsOf(n.kind)) {
       const count = index.next(n.id, handle).length;
       if (count > 1 && n.kind !== 'fork')
         issues.push({ nodeId: n.id, severity: 'error', code: 'manyOutputs', detail: handle });
@@ -204,7 +246,10 @@ export function validateGraph(graph: FlowGraph): GraphIssue[] {
         reach.closed.add(join);
         merge(reach, follow(join, 'out', openLoops));
       }
-    } else merge(reach, follow(id, 'out', openLoops));
+    } else {
+      merge(reach, follow(id, 'out', openLoops));
+      if (index.next(id, 'error').length > 0) merge(reach, follow(id, 'error', openLoops));
+    }
     active.delete(id);
     memo.set(key, reach);
     return reach;
@@ -227,10 +272,11 @@ function dedupe(issues: GraphIssue[]): GraphIssue[] {
 }
 
 /** Channels a scenario touches, including those named only by an interface. */
-export function channelsOf(scenario: Scenario): Set<string> {
+export function channelsOf(flow: { graph: FlowGraph }): Set<string> {
   const ids = new Set<string>();
-  for (const n of scenario.graph.nodes) {
+  for (const n of flow.graph.nodes) {
     if (n.kind === 'action' || n.kind === 'expect' || n.kind === 'fault') ids.add(n.data.channelId);
+    if (n.kind === 'source' || n.kind === 'sink') ids.add(n.data.channelId);
     if (n.kind === 'verify') {
       ids.add(n.data.fromChannelId);
       ids.add(n.data.toChannelId);
@@ -239,14 +285,24 @@ export function channelsOf(scenario: Scenario): Set<string> {
   return ids;
 }
 
+/** The flow of anything that was carried out. Lines and load tests have none. */
+export const graphOf = (subject: object): FlowGraph =>
+  'graph' in subject ? (subject.graph as FlowGraph) : { nodes: [], edges: [] };
+
+/** IDs of what a step can start, by kind of step. */
+export type Startable = Partial<Record<'workflow' | 'pipeline' | 'line' | 'load', ReadonlySet<string>>>;
+
 /** Structure plus everything that depends on definitions and on the chosen environment. */
-export function validateScenario(
-  scenario: Scenario,
+export function validateFlow(
+  flow: Pick<Scenario, 'id' | 'graph' | 'variables'>,
   defs: Definitions,
   environment: Environment | null,
   manifests: AdapterManifest[],
+  type: 'scenario' | 'workflow' = 'scenario',
+  known: Startable = {},
 ): GraphIssue[] {
-  const issues = validateGraph(scenario.graph);
+  const scenario = flow;
+  const issues = validateGraph(scenario.graph, type);
   const byProtocol = new Map(manifests.map((m) => [m.protocol, m]));
   const channels = new Map(defs.channels.map((c) => [c.id, c]));
   const add = (nodeId: string, code: GraphIssue['code'], detail?: string, severity: GraphIssue['severity'] = 'error') =>
@@ -304,7 +360,111 @@ export function validateScenario(
       if (n.data.action === 'inject' && !n.data.spec) add(n.id, 'faultSpecMissing');
     } else if (n.kind === 'map') {
       if (!defs.mappings.some((m) => m.id === n.data.mappingId)) add(n.id, 'missingRef', 'mapping');
+    } else if (n.kind === 'workflow') {
+      if (n.data.workflowId === flow.id) add(n.id, 'selfCall');
+      else if (known.workflow && !known.workflow.has(n.data.workflowId)) add(n.id, 'missingRef', 'workflow');
+    } else if (n.kind === 'pipeline') {
+      if (known.pipeline && !known.pipeline.has(n.data.pipelineId)) add(n.id, 'missingRef', 'pipeline');
+      if (n.data.action === 'fault' && !n.data.spec) add(n.id, 'faultSpecMissing');
+    } else if (n.kind === 'line') {
+      if (known.line && !known.line.has(n.data.lineId)) add(n.id, 'missingRef', 'line');
+    } else if (n.kind === 'load') {
+      if (known.load && !known.load.has(n.data.loadTestId)) add(n.id, 'missingRef', 'load');
     }
+  }
+  return dedupe(issues);
+}
+
+/** Steps that keep something between events. Their state belongs to one worker. */
+export const STATEFUL: FlowNode['kind'][] = ['dedupe', 'window'];
+
+/** A stream is a graph without cycles in which one output may feed several steps. */
+export function validatePipeline(
+  pipeline: Pick<Pipeline, 'graph' | 'workers'>,
+  defs: Definitions,
+  environment: Environment | null,
+  manifests: AdapterManifest[],
+  known: Startable = {},
+): GraphIssue[] {
+  const { graph } = pipeline;
+  const issues: GraphIssue[] = [];
+  const add = (
+    nodeId: string | null,
+    code: GraphIssue['code'],
+    detail?: string,
+    severity: 'error' | 'warning' = 'error',
+  ) => issues.push({ nodeId, severity, code, ...(detail ? { detail } : {}) });
+  const allowed: readonly string[] = KINDS.pipeline;
+  for (const n of graph.nodes) if (!allowed.includes(n.kind)) add(n.id, 'wrongKind', n.kind);
+  const index = new GraphIndex(graph);
+  for (const e of graph.edges) {
+    const source = index.nodes.get(e.source);
+    const target = index.nodes.get(e.target);
+    if (!source || !target || target.kind === 'source' || !OUTPUTS[source.kind].includes(e.handle))
+      add(source ? e.source : null, 'unknownNode', `${e.source} → ${e.target}`);
+  }
+  if (issues.length > 0) return issues;
+
+  const sources = graph.nodes.filter((n) => n.kind === 'source');
+  if (sources.length === 0) add(null, 'noSource');
+  if (!graph.nodes.some((n) => n.kind === 'sink' || n.kind === 'trigger')) add(null, 'noSink', undefined, 'warning');
+  const seen = new Set<string>();
+  const open = new Set<string>();
+  const walk = (id: string) => {
+    if (open.has(id)) {
+      add(id, 'streamCycle');
+      return;
+    }
+    if (seen.has(id)) return;
+    seen.add(id);
+    open.add(id);
+    for (const handle of OUTPUTS[index.nodes.get(id)!.kind]) {
+      const next = index.next(id, handle);
+      // Dropping what matches is what a filter is for, but an output nobody attached is likely forgotten.
+      if (next.length === 0) add(id, 'missingOutput', handle, 'warning');
+      for (const to of next) walk(to);
+    }
+    open.delete(id);
+  };
+  for (const s of sources) walk(s.id);
+  for (const n of graph.nodes) if (!seen.has(n.id)) add(n.id, 'unreachable', undefined, 'warning');
+
+  const byProtocol = new Map(manifests.map((m) => [m.protocol, m]));
+  const channel = (nodeId: string, channelId: string, listens: boolean) => {
+    const found = defs.channels.find((c) => c.id === channelId);
+    const manifest = found && byProtocol.get(found.protocol);
+    if (!found || !manifest) {
+      add(nodeId, 'missingRef', found ? found.protocol : 'channel');
+      return null;
+    }
+    const binding = environment ? bindingOf(environment, found.systemId) : null;
+    if (listens || binding === 'virtual') {
+      if (!found.virtualConfig) add(nodeId, 'noConfig', `${found.name} (virtual)`);
+    } else if (binding === 'real' && !found.realConfig) add(nodeId, 'noConfig', `${found.name} (real)`);
+    return manifest;
+  };
+  for (const n of graph.nodes) {
+    if (n.kind === 'source') {
+      const manifest = channel(n.id, n.data.channelId, n.data.listen);
+      if (!manifest) continue;
+      if (!manifest.source) add(n.id, 'notASource', manifest.label);
+      else {
+        if (n.data.listen && !manifest.source.listens) add(n.id, 'notASource', manifest.label);
+        if (pipeline.workers > 1 && !manifest.source.partitions) add(n.id, 'workersNeedPartitions', manifest.label);
+        if (manifest.source.kind === 'poll' && (!n.data.query.trim() || !n.data.cursorField.trim())) add(n.id, 'noKey');
+      }
+    } else if (n.kind === 'sink') {
+      const manifest = channel(n.id, n.data.channelId, false);
+      if (manifest && !manifest.operations.some((o) => o.name === n.data.operation && o.actors.includes('peer')))
+        add(n.id, 'badOperation', n.data.operation);
+    } else if (n.kind === 'dedupe') {
+      if (!n.data.key.trim()) add(n.id, 'noKey');
+    } else if (n.kind === 'transform') {
+      if (n.data.mappingId && !defs.mappings.some((m) => m.id === n.data.mappingId)) add(n.id, 'missingRef', 'mapping');
+    } else if (n.kind === 'trigger') {
+      if (known.workflow && !known.workflow.has(n.data.workflowId)) add(n.id, 'missingRef', 'workflow');
+    }
+    if (pipeline.workers > 1 && STATEFUL.includes(n.kind)) add(n.id, 'stateNeedsOneWorker');
   }
   return dedupe(issues);
 }

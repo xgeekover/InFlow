@@ -1,13 +1,14 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, Menu, net, protocol, session } from 'electron';
+import { Background } from './background.ts';
 import { EngineProcess } from './engine-process.ts';
 import { registerIpc } from './ipc.ts';
 import { SecretVault } from './secret-vault.ts';
 import { runSelfCheck } from './self-check.ts';
 
 const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
-const ORIGIN = 'app://workbench';
+const ORIGIN = 'app://flowcraft';
 const RENDERER = join(import.meta.dirname, '../renderer');
 
 // Nothing on disk is reachable except the UI's own files, and nothing on the network at all.
@@ -41,7 +42,12 @@ else void start();
 async function start() {
   await app.whenReady();
   const vault = new SecretVault();
-  const engine = new EngineProcess(app.getPath('userData'), (items) => vault.resolve(items));
+  const args = [app.getPath('userData')];
+  // Not for a folder that was chosen on purpose, such as the one of a check.
+  const old = join(app.getPath('appData'), 'MES Integration Workbench', 'workbench.db');
+  if (!dataArg) args.push(old);
+  const engine = new EngineProcess(args, vault);
+  engine.oldDataLeft = (reason) => tellOldDataLeft(old, reason);
 
   if (selfCheck) {
     app.exit(await runSelfCheck(engine, vault, selfCheck));
@@ -58,17 +64,24 @@ async function start() {
   registerIpc(engine, vault, isTrusted);
   createWindow();
   engine.start();
+  const tray = new Background(engine, () => {
+    const [window] = BrowserWindow.getAllWindows();
+    if (window) window.show();
+    else createWindow();
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
   app.on('second-instance', () => {
     const [window] = BrowserWindow.getAllWindows();
-    if (window?.isMinimized()) window.restore();
-    window?.focus();
+    if (!window) return createWindow();
+    if (window.isMinimized()) window.restore();
+    window.focus();
   });
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    // On macOS an app without windows stays anyway.
+    if (process.platform !== 'darwin' && !tray.keepRunning()) app.quit();
   });
   let stopped = false;
   // Not `before-quit`: the user may still decide to stay because of unsaved changes.
@@ -83,6 +96,20 @@ async function start() {
   });
 }
 
+function tellOldDataLeft(old: string, reason: string) {
+  const ko = app.getLocale().startsWith('ko');
+  const mine = join(app.getPath('userData'), 'flowcraft.db');
+  void dialog.showMessageBox({
+    type: 'warning',
+    message: ko
+      ? '이전 버전의 자료를 가져오지 못했습니다.'
+      : 'The data of the previous version could not be taken over.',
+    detail: ko
+      ? `새 자료로 시작합니다. 이전 파일은 그대로 있습니다.\n${old}\n\n원인: ${reason}\n\n다시 시도하려면 앱을 끝내고 다음 파일을 다른 곳으로 옮긴 뒤 다시 시작하세요.\n${mine}`
+      : `FlowCraft starts with new data. The old file is unchanged.\n${old}\n\nReason: ${reason}\n\nTo try again, quit, move this file elsewhere and start again.\n${mine}`,
+  });
+}
+
 function isTrusted(url: string): boolean {
   return DEV_URL ? url.startsWith(DEV_URL) : new URL(url).origin === ORIGIN || url.startsWith(`${ORIGIN}/`);
 }
@@ -91,7 +118,7 @@ function serveUi() {
   protocol.handle('app', async (request) => {
     const { host, pathname } = new URL(request.url);
     const file = join(RENDERER, decodeURIComponent(pathname === '/' ? '/index.html' : pathname));
-    if (host !== 'workbench' || !file.startsWith(RENDERER)) return new Response(null, { status: 404 });
+    if (host !== 'flowcraft' || !file.startsWith(RENDERER)) return new Response(null, { status: 404 });
     const response = await net.fetch(pathToFileURL(file).toString()).catch(() => new Response(null, { status: 404 }));
     const headers = new Headers(response.headers);
     headers.set('Content-Security-Policy', CSP);
@@ -124,7 +151,7 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 700,
     show: false,
-    title: 'MES Integration Workbench',
+    title: 'FlowCraft',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       sandbox: true,

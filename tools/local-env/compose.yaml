@@ -1,6 +1,6 @@
 # Local servers for integration tests and for trying Kafka, MQTT and database channels.
 # Everything listens on 127.0.0.1 only. The passwords are for these throwaway containers.
-name: mes-workbench-env
+name: flowcraft-env
 services:
   kafka:
     image: apache/kafka:4.1.0
@@ -29,12 +29,12 @@ services:
   postgres:
     image: postgres:17-alpine
     ports: ["127.0.0.1:5432:5432"]
-    environment: { POSTGRES_PASSWORD: wb_test_Pw1, POSTGRES_DB: workbench }
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -d workbench"], interval: 3s, retries: 20 }
+    environment: { POSTGRES_PASSWORD: wb_test_Pw1, POSTGRES_DB: flowcraft }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -d flowcraft"], interval: 3s, retries: 20 }
   mariadb:
     image: mariadb:11
     ports: ["127.0.0.1:3306:3306"]
-    environment: { MARIADB_ROOT_PASSWORD: wb_test_Pw1, MARIADB_DATABASE: workbench }
+    environment: { MARIADB_ROOT_PASSWORD: wb_test_Pw1, MARIADB_DATABASE: flowcraft }
     healthcheck: { test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"], interval: 3s, retries: 30 }
   mssql:
     image: mcr.microsoft.com/mssql/server:2022-latest

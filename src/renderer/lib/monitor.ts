@@ -1,0 +1,27 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import type { MetricPoint } from '../../shared/ipc.ts';
+import { call } from './api.ts';
+
+const NONE: MetricPoint[] = [];
+/** The curve of something, up to now. Asked for again and again while it is on the screen. */
+export function useHistory(subject: string, minutes: number, live = true): MetricPoint[] {
+  return (
+    useQuery({
+      queryKey: ['history', subject, minutes],
+      queryFn: () => call('monitor.history', { subject, since: Date.now() - minutes * 60_000 }),
+      refetchInterval: live ? (minutes > 10 ? 10_000 : 1000) : false,
+      placeholderData: keepPreviousData,
+      gcTime: 0,
+    }).data ?? NONE
+  );
+}
+/** Fixed period, for something that has ended. */
+export function usePastHistory(subject: string, from: number, until: number | null): MetricPoint[] {
+  const all =
+    useQuery({
+      queryKey: ['history', subject, from, until],
+      queryFn: () => call('monitor.history', { subject, since: from }),
+      refetchInterval: until === null ? 2000 : false,
+    }).data ?? NONE;
+  return until === null ? all : all.filter((p) => p.ts <= until + 1500);
+}

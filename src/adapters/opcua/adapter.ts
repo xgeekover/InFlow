@@ -68,7 +68,7 @@ class OpcUaClient implements Endpoint {
     if ((mode === 'None') !== (policy === 'None'))
       throw new Error('Security mode and policy must both be None, or both be set');
     const client = OPCUAClient.create({
-      applicationName: 'MES Integration Workbench',
+      applicationName: 'FlowCraft',
       endpointMustExist: false,
       securityMode: MessageSecurityMode[mode],
       securityPolicy: SecurityPolicy[policy],
@@ -134,13 +134,15 @@ class OpcUaClient implements Endpoint {
           started.add(index);
           return;
         }
-        void this.ctx.receive({
-          operation: 'change',
-          address: nodes[index]!,
-          headers: {},
-          payload: describe(value),
-          status: value.statusCode.name,
-        });
+        this.ctx
+          .receive({
+            operation: 'change',
+            address: nodes[index]!,
+            headers: {},
+            payload: describe(value),
+            status: value.statusCode.name,
+          })
+          .catch(() => {});
       });
     });
     // Changes made before the first value arrives would be taken for the starting value.
@@ -247,7 +249,7 @@ class OpcUaSimulator implements Endpoint {
       // `hostname` is only the advertised name; without `host` the server listens on every interface.
       host: String(config.host),
       port: Number(config.port),
-      resourcePath: String(config.path || '/UA/Workbench'),
+      resourcePath: String(config.path || '/UA/FlowCraft'),
       nodeset_filename: [nodesets.standard],
       // A simulator exists to be connected to, so it accepts any client certificate.
       serverCertificateManager: await certificates(this.ctx.dataDir, 'server', true),
@@ -259,7 +261,7 @@ class OpcUaSimulator implements Endpoint {
       ],
       securityModes: [MessageSecurityMode.None, MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt],
       allowAnonymous: true,
-      buildInfo: { productName: 'MES Integration Workbench Simulator' },
+      buildInfo: { productName: 'FlowCraft Simulator' },
     });
     this.server = server;
     await server.initialize();
@@ -279,12 +281,14 @@ class OpcUaSimulator implements Endpoint {
           // Called for every write by a client, even when the value does not change.
           set: (written: Variant) => {
             current = written;
-            void this.ctx.receive({
-              operation: 'write',
-              address: nodeId,
-              headers: {},
-              payload: { value: fromVariant(written), dataType: DataTypes[written.dataType] },
-            });
+            this.ctx
+              .receive({
+                operation: 'write',
+                address: nodeId,
+                headers: {},
+                payload: { value: fromVariant(written), dataType: DataTypes[written.dataType] },
+              })
+              .catch(() => {});
             return StatusCodes.Good;
           },
         },

@@ -1,4 +1,4 @@
-import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { blob, index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 const json = (name: string) => text(name, { mode: 'json' });
 
@@ -65,11 +65,24 @@ export const scenarios = sqliteTable('scenarios', {
   timeoutMs: integer('timeout_ms').notNull(),
   graph: json('graph').notNull(),
 });
+/** Read and written as a whole, so everything but the name is one document. */
+const document = (name: string) =>
+  sqliteTable(name, {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    definition: json('definition').notNull(),
+  });
+export const workflows = document('workflows');
+export const pipelines = document('pipelines');
+export const lines = document('lines');
+export const loadTests = document('load_tests');
 /** No foreign key to scenarios: history stays when a scenario is deleted. */
 export const runs = sqliteTable(
   'runs',
   {
     id: text('id').primaryKey(),
+    kind: text('kind').notNull().default('scenario'),
+    origin: text('origin').notNull().default(''),
     scenarioId: text('scenario_id').notNull(),
     scenarioName: text('scenario_name').notNull(),
     environmentId: text('environment_id').notNull(),
@@ -81,7 +94,12 @@ export const runs = sqliteTable(
     summary: json('summary'),
     snapshot: json('snapshot').notNull(),
   },
-  (t) => [index('runs_started').on(t.startedAt)],
+  (t) => [
+    index('runs_started').on(t.startedAt),
+    index('runs_kind').on(t.kind, t.startedAt),
+    index('runs_of').on(t.scenarioId, t.startedAt),
+    index('runs_status').on(t.status),
+  ],
 );
 export const stepResults = sqliteTable(
   'step_results',
@@ -129,7 +147,31 @@ export const traceMessages = sqliteTable(
     error: text('error').notNull(),
     faults: json('faults').notNull(),
   },
-  (t) => [index('trace_run').on(t.runId, t.ts), index('trace_correlation').on(t.runId, t.correlationId)],
+  (t) => [index('trace_run').on(t.runId, t.ts), index('trace_correlation').on(t.correlationId, t.runId)],
+);
+/** Definitions that many runs have in common. A run then refers to them as `{ $ref: id }`. */
+export const snapshots = sqliteTable('snapshots', { id: text('id').primaryKey(), data: json('data').notNull() });
+/** What a workflow has done so far, encrypted. It is what a run continues from after a restart. */
+export const runState = sqliteTable(
+  'run_state',
+  {
+    runId: text('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    value: blob('value', { mode: 'buffer' }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.key] })],
+);
+/** Measurements over time, thinned out before they are stored. */
+export const metrics = sqliteTable(
+  'metrics',
+  {
+    subject: text('subject').notNull(),
+    ts: integer('ts').notNull(),
+    data: json('data').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.subject, t.ts] })],
 );
 export const secrets = sqliteTable('secrets', {
   id: text('id').primaryKey(),

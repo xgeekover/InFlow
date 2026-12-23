@@ -18,13 +18,13 @@ function findExecutable() {
     return join(
       dist,
       'win-unpacked',
-      first(join(dist, 'win-unpacked'), (f) => /Workbench\.exe$/.test(f)),
+      first(join(dist, 'win-unpacked'), (f) => /FlowCraft\.exe$/.test(f)),
     );
   if (process.platform === 'darwin') {
-    const folder = first(dist, (f) => /^mac/.test(f) && existsSync(join(dist, f, 'MES Integration Workbench.app')));
-    return join(dist, folder, 'MES Integration Workbench.app', 'Contents', 'MacOS', 'MES Integration Workbench');
+    const folder = first(dist, (f) => /^mac/.test(f) && existsSync(join(dist, f, 'FlowCraft.app')));
+    return join(dist, folder, 'FlowCraft.app', 'Contents', 'MacOS', 'FlowCraft');
   }
-  return join(dist, 'linux-unpacked', 'mes-integration-workbench');
+  return join(dist, 'linux-unpacked', 'flowcraft');
 }
 
 const PW = 'wb_test_Pw1';
@@ -47,8 +47,8 @@ const target = (name, protocol, realConfig, secret) => ({
 const servers = [
   target('kafka', 'kafka', { brokers: `${host}:9092` }),
   target('mqtt', 'mqtt', { url: `mqtt://${host}:1883` }),
-  target('postgresql', 'postgresql', { host, database: 'workbench', user: 'postgres' }, PW),
-  target('mariadb', 'mariadb', { host, database: 'workbench', user: 'root' }, PW),
+  target('postgresql', 'postgresql', { host, database: 'flowcraft', user: 'postgres' }, PW),
+  target('mariadb', 'mariadb', { host, database: 'flowcraft', user: 'root' }, PW),
   target('mssql', 'mssql', { host, database: 'master', user: 'sa', tlsVerify: false }, PW),
   target('oracle', 'oracle', { host, service: 'FREEPDB1', user: 'system' }, PW),
 ];
@@ -56,7 +56,10 @@ const servers = [
 const dir = mkdtempSync(join(tmpdir(), 'wb-check-'));
 const plan = join(dir, 'plan.json');
 const out = join(dir, 'result.json');
-writeFileSync(plan, JSON.stringify({ out, targets: flags.has('--servers') ? servers : [] }));
+writeFileSync(
+  plan,
+  JSON.stringify({ out, plugin: join(root, 'sdk/examples/modbus'), targets: flags.has('--servers') ? servers : [] }),
+);
 
 const unpacked = flags.has('--unpacked');
 const executable = unpacked

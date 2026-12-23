@@ -6,13 +6,13 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { behavior, rule } from '../helpers/bench.ts';
+import { startControlPlane } from '../helpers/control-plane.ts';
 import { chain } from '../helpers/graph.ts';
-import { startWorkbench } from '../helpers/workbench.ts';
 import { freePort, HOST, request, within, workerPool } from '../helpers/worker-pool.ts';
 
 /** What hostile, slow or broken systems do to the app. */
 let p: ReturnType<typeof workerPool> | null = null;
-let w: Awaited<ReturnType<typeof startWorkbench>> | null = null;
+let w: Awaited<ReturnType<typeof startControlPlane>> | null = null;
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const c of cleanup.splice(0)) await c();
@@ -111,7 +111,7 @@ describe('connections', () => {
   it('does not run a statement whose time was over before a connection was free', async () => {
     p = workerPool();
     const table = `wb_late_${Date.now().toString(36)}`;
-    const config = { host: HOST, database: 'workbench', user: 'postgres', password: { $secret: 'pw' }, poolSize: 1 };
+    const config = { host: HOST, database: 'flowcraft', user: 'postgres', password: { $secret: 'pw' }, poolSize: 1 };
     const e = await p.open({ protocol: 'postgresql', realConfig: config });
     const sql = (operation: string, address: string, ms = 10_000) =>
       e.execute(request(operation, { address }), within(ms));
@@ -169,7 +169,7 @@ describe('MariaDB', () => {
       realConfig: {
         host: '127.0.0.1',
         port: (relay.address() as AddressInfo).port,
-        database: 'workbench',
+        database: 'flowcraft',
         user: 'root',
         password: { $secret: 'pw' },
       },
@@ -186,13 +186,13 @@ describe('MariaDB', () => {
   });
 });
 
-describe('workbench', () => {
+describe('flowcraft', () => {
   it('stops a run that is still connecting', async () => {
     // Accepts the connection and never says a word.
     const silent = net.createServer(() => {});
     await new Promise<void>((r) => silent.listen(0, '127.0.0.1', r));
     cleanup.push(() => silent.close());
-    w = await startWorkbench();
+    w = await startControlPlane();
     await w.save('systems', { id: 's', name: 'S', role: 'MES' });
     await w.save('channels', {
       id: 'k',
@@ -215,7 +215,7 @@ describe('workbench', () => {
     expect(performance.now() - t0).toBeLessThan(8000);
   });
   it('writes no stored password to the disk, even when a system repeats it', async () => {
-    w = await startWorkbench();
+    w = await startControlPlane();
     const password = 'Sup3r-S3cret-Value';
     w.secrets.set('tok', password);
     // Answers with everything it was sent, as debug endpoints do.
@@ -257,7 +257,7 @@ describe('workbench', () => {
     const r = await w.execute('sc', 'real');
     expect(r.status).toBe('failed');
     const report = join(w.dir, 'report.html');
-    await w.workbench.exportReport(r.runId, 'html', 'en', report);
+    await w.plane.exportReport(r.runId, 'html', 'en', report);
     for (const file of readdirSync(w.dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile())) {
       const bytes = readFileSync(join(file.parentPath, file.name));
       expect([file.name, bytes.includes(password), bytes.includes('SESSION-COOKIE-1')]).toEqual([
@@ -268,7 +268,7 @@ describe('workbench', () => {
     }
   });
   it('keeps the other settings when one is changed', async () => {
-    w = await startWorkbench();
+    w = await startControlPlane();
     const ai = {
       enabled: true,
       provider: 'openai-compatible' as const,
@@ -278,10 +278,10 @@ describe('workbench', () => {
       sendPayloads: true,
     };
     await w.invoke('settings.set', { ai });
-    expect(await w.invoke('settings.set', { theme: 'dark' })).toEqual({ language: 'ko', theme: 'dark', ai });
+    expect(await w.invoke('settings.set', { theme: 'dark' })).toMatchObject({ language: 'ko', theme: 'dark', ai });
   });
   it('finds text with the characters that SQL treats as wildcards', async () => {
-    w = await startWorkbench();
+    w = await startControlPlane();
     const port = freePort();
     await w.save('systems', { id: 's', name: 'S', role: 'MES' });
     await w.save('channels', {

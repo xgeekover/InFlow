@@ -1,4 +1,6 @@
+import { getEventListeners } from 'node:events';
 import { describe, expect, it } from 'vitest';
+import { within } from '../../src/engine/abort.ts';
 import type { Channel } from '../../src/shared/model.ts';
 import { behavior, bench, rule } from '../helpers/bench.ts';
 import { drumNetwork, pigeonPost } from '../helpers/fake-protocol.ts';
@@ -426,5 +428,19 @@ describe('faults and recovery', () => {
     const r = await run([bus], bulk(null, { fromKey: 'i', toKey: 'i', ordered: false, maxLatencyMs: 1000 }));
     expect(r.error).toBe('');
     expect(r.of('v')[0]!.assertions.map((a) => a.name)).toContain('p95 latency');
+  });
+});
+
+describe('a time limit on top of a signal', () => {
+  it('ends the work, passes a cancel on and leaves nothing behind', async () => {
+    const long = new AbortController();
+    const hang = (s: AbortSignal) => new Promise((_, no) => s.addEventListener('abort', () => no(s.reason)));
+    await expect(within(long.signal, 5, hang)).rejects.toMatchObject({ name: 'TimeoutError' });
+    for (let i = 0; i < 100; i++) await within(long.signal, 1000, async () => i);
+    expect(getEventListeners(long.signal, 'abort')).toHaveLength(0);
+    const work = within(long.signal, 1000, hang);
+    long.abort(new Error('stopped'));
+    await expect(work).rejects.toThrow('stopped');
+    await expect(within(long.signal, 1000, hang)).rejects.toThrow('stopped');
   });
 });
