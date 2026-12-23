@@ -1,5 +1,5 @@
-import { join } from 'node:path';
 import { MANIFESTS, peerConfig } from '../adapters/registry.ts';
+import { databaseFile } from '../shared/data-files.ts';
 import type { EventName, Events, ProcessView } from '../shared/ipc.ts';
 import { AppError, Rpc } from '../shared/rpc.ts';
 import { ControlPlane } from './control-plane.ts';
@@ -11,16 +11,17 @@ import { startStorage } from './storage-client.ts';
 /** Entry of the engine process. Main gives it the data directory and where version 1 kept its data. */
 const dataDir = process.argv[2]!;
 const oldDatabase = process.argv[3];
+const database = databaseFile(dataDir);
 const port = process.parentPort;
 
 let notAdopted = '';
 try {
-  if (oldDatabase) adoptOldDatabase(join(dataDir, 'flowcraft.db'), oldDatabase);
+  if (oldDatabase) adoptOldDatabase(database, oldDatabase);
 } catch (e) {
   // The app is of use without it, and the old file is still there.
   notAdopted = (e as Error).message;
 }
-const { storage, stop } = startStorage(join(dataDir, 'flowcraft.db'), (reason) => {
+const { storage, stop } = startStorage(database, (reason) => {
   // Nothing can be saved any more, so Main restarts this process.
   console.error(`storage stopped: ${reason}`);
   process.exit(3);

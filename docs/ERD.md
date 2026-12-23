@@ -1,8 +1,8 @@
 # ERD
 
-SQLite는 설정, 정의, 이력, 측정값을 위한 저장소다. `<userData>/flowcraft.db`(WAL) 하나를 Storage Worker만 접근한다. 스트림이 쓰는 이벤트 저장소는 아래 2절의 별도 파일이다. Schema 원본은 `src/host/storage/schema.ts`, migration은 `drizzle/`에 있다.
+SQLite는 설정, 정의, 이력, 측정값을 위한 저장소다. `<userData>/inflow.db`(WAL) 하나를 Storage Worker만 접근한다. 스트림이 쓰는 이벤트 저장소는 아래 2절의 별도 파일이다. Schema 원본은 `src/host/storage/schema.ts`, migration은 `drizzle/`에 있다.
 
-## 1. flowcraft.db
+## 1. inflow.db
 
 ```mermaid
 erDiagram
@@ -66,4 +66,4 @@ erDiagram
 
 ## 3. 1.0.0에서 가져오기
 
-처음 시작할 때 `flowcraft.db`가 없고 `MES Integration Workbench/workbench.db`가 있으면 복사해서 migration을 적용한다. 원본은 읽기만 한다. 비밀번호 암호문도 복사되지만 OS 저장소가 앱마다 열쇠를 나누는 경우 다시 입력해야 한다. 복사하지 못하면 이유를 알리고 새 자료로 시작한다.
+처음 시작할 때 `inflow.db`가 없고 `MES Integration Workbench/workbench.db`가 있으면 복사해서 migration을 적용한다. 원본은 읽기만 한다. 비밀번호 암호문도 복사되지만 OS 저장소가 앱마다 열쇠를 나누는 경우 다시 입력해야 한다. 복사하지 못하면 이유를 알리고 새 자료로 시작한다.

@@ -47,13 +47,15 @@ const GROUPS: Partial<Record<Page, 'groupRun' | 'groupDefine'>> = { workflow: 'g
 
 export function App() {
   const settings = useSettings();
-  const theme = settings?.theme ?? 'system';
+  const theme = settings?.theme ?? localStorage.getItem('theme') ?? 'dark';
   const lang = settings?.language ?? 'ko';
   useEffect(() => {
     const dark = matchMedia('(prefers-color-scheme: dark)');
     const apply = () =>
       document.documentElement.classList.toggle('dark', theme === 'dark' || (theme === 'system' && dark.matches));
     apply();
+    // The next start paints its first frame before the settings are there.
+    localStorage.setItem('theme', theme);
     dark.addEventListener('change', apply);
     return () => dark.removeEventListener('change', apply);
   }, [theme]);
@@ -87,10 +89,7 @@ function Shell() {
         : {};
     }),
   );
-  useEffect(
-    () => window.flowcraft.on('workflow.schedule', (e) => toast('bad', `${t.error.schedule}: ${e.error}`)),
-    [t],
-  );
+  useEffect(() => window.inflow.on('workflow.schedule', (e) => toast('bad', `${t.error.schedule}: ${e.error}`)), [t]);
   const pending = useStore((s) => s.pending);
   useEffect(() => {
     // The main process turns this into a question before the window closes.

@@ -70,11 +70,12 @@ class LogReader implements Source {
     const { adapter, spec, data, settings, nodeId } = deps;
     this.deps = deps;
     const key = adapter.manifest.source!.addressKey;
+    const name = deps.store.brokerName();
     this.log = adapter.createLog!(
       spec.config,
       {
         topics: list(data.address || (key ? spec.config[key] : '')),
-        groupId: data.groupId.trim() || `flowcraft-${settings.pipelineId}-${nodeId}`,
+        groupId: data.groupId.trim() || `${name}-${settings.pipelineId}-${nodeId}`,
         from: data.from,
         sinceTs: deps.sinceTs,
         buffer: settings.buffer,
@@ -158,12 +159,14 @@ class InboxReader implements Source {
     this.waiting = store.waiting(this.cursor);
     const key = adapter.manifest.source!.addressKey;
     const config = key && data.address ? { ...spec.config, [key]: data.address } : spec.config;
+    // Asked for before the installation, which tells an old stream from a new one.
+    const name = store.brokerName();
     const ctx = {
       receive: (m: Inbound) => this.receive(m),
       lost: (reason: string) => deps.lost(reason),
       dataDir: spec.dataDir,
       paced: true,
-      session: `flowcraft-${store.installation().slice(0, 13)}-${deps.nodeId}`,
+      session: `${name}-${store.installation().slice(0, 13)}-${deps.nodeId}`,
     };
     if (data.listen && !adapter.createSimulator) throw new Error(`${adapter.manifest.label} cannot listen`);
     this.endpoint = data.listen ? adapter.createSimulator!(config, ctx) : adapter.createClient(config, ctx);

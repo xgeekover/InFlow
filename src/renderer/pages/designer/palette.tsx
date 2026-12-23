@@ -24,7 +24,7 @@ const GROUPS: Record<GraphType, [Group, NodeKind[]][]> = {
     ['groupOut', ['sink', 'trigger']],
   ],
 };
-export const DRAG_TYPE = 'application/x-flowcraft-node';
+export const DRAG_TYPE = 'application/x-inflow-node';
 
 export function Palette({
   type,

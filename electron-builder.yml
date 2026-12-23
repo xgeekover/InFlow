@@ -1,5 +1,5 @@
-appId: io.github.xgeekover.flowcraft
-productName: FlowCraft
+appId: io.github.xgeekover.inflow
+productName: InFlow
 directories: { output: dist, buildResources: build }
 # Only the bundle, the database migrations and the libraries that run at run time.
 files:

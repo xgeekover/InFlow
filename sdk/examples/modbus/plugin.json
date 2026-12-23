@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "label": "Modbus TCP",
   "description": "Holding registers of a PLC over Modbus TCP: read (3), write one (6), write several (16). The simulated PLC keeps its registers in memory.",
-  "author": "FlowCraft SDK example",
+  "author": "InFlow SDK example",
   "entry": "index.mjs",
   "adapter": {
     "simulator": "server",

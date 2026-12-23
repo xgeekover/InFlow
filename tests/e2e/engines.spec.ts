@@ -40,6 +40,8 @@ test('a virtual line feeds a stream, which books results and starts workflows', 
     await expect(page.getByTestId('run-item').filter({ hasText: kind }).first()).toBeVisible();
   await page.getByTestId('run-item').filter({ hasText: '업무 흐름' }).first().click();
   await page.getByRole('tab', { name: '흐름 추적' }).click();
+  // The button beside the list has the same name, so this waits until the flow is there.
+  await expect(page.getByTestId('sequence')).toBeVisible();
   await page.getByRole('main').getByRole('button', { name: '모든 실행에서 추적' }).last().click();
   const everywhere = page.getByTestId('everywhere');
   for (const kind of ['가상 라인 ·', '스트림 ·', '업무 흐름 ·'])

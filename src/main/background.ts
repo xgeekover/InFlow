@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { app, Menu, nativeImage, Tray } from 'electron';
-import type { Settings } from '../shared/ipc.ts';
 import type { EngineProcess } from './engine-process.ts';
+import { followSettings } from './follow-settings.ts';
 
 /** Keeps schedules and streams going without a window, when the user has asked for that. */
 export class Background {
@@ -11,15 +11,7 @@ export class Background {
 
   constructor(engine: EngineProcess, open: () => void) {
     this.open = open;
-    const look = () =>
-      engine
-        .call<Settings>('request', { name: 'settings.get', input: null })
-        .then((s) => this.set(s.background))
-        .catch(() => {});
-    engine.onEvent((name, data) => {
-      if (name === 'host.status' && (data as { state: string }).state === 'ready') void look();
-      else if (name === 'settings.changed') this.set((data as Settings).background);
-    });
+    followSettings(engine, (s) => this.set(s.background));
   }
   private set(wanted: boolean) {
     this.wanted = wanted;
@@ -35,7 +27,7 @@ export class Background {
         return;
       }
       const ko = app.getLocale().startsWith('ko');
-      this.tray.setToolTip('FlowCraft');
+      this.tray.setToolTip('InFlow');
       this.tray.setContextMenu(
         Menu.buildFromTemplate([
           { label: ko ? '열기' : 'Open', click: this.open },

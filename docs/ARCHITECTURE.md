@@ -67,15 +67,15 @@ interface Endpoint {
 
 시나리오는 `Channel`만 참조한다. 실행 시점에 환경이 `ChannelPort`를 만든다.
 
-|                                | 실제(real)                                                      | 가상(virtual)           |
-| ------------------------------ | --------------------------------------------------------------- | ----------------------- |
-| peer(FlowCraft가 말을 거는 쪽) | 실제 주소로 접속                                                | 가상 서버 주소로 접속   |
-| system(시스템 자신)            | 없음. 실제 시스템이 스스로 동작                                 | Simulator Endpoint      |
-| `execute(actor=peer)`          | 동작                                                            | 동작                    |
-| `execute(actor=system)`        | 건너뜀(실제 시스템이 해야 할 일)                                | Simulator가 발신        |
-| `waitFor(emitted)`             | peer가 받은 메시지                                              | 같음                    |
-| `waitFor(received)`            | 공유 매체(Kafka·MQTT)면 관찰 가능, 아니면 실행 전 검사에서 오류 | Simulator가 받은 메시지 |
-| `fault`                        | peer 쪽에 적용                                                  | Simulator 쪽에 적용     |
+|                             | 실제(real)                                                      | 가상(virtual)           |
+| --------------------------- | --------------------------------------------------------------- | ----------------------- |
+| peer(InFlow가 말을 거는 쪽) | 실제 주소로 접속                                                | 가상 서버 주소로 접속   |
+| system(시스템 자신)         | 없음. 실제 시스템이 스스로 동작                                 | Simulator Endpoint      |
+| `execute(actor=peer)`       | 동작                                                            | 동작                    |
+| `execute(actor=system)`     | 건너뜀(실제 시스템이 해야 할 일)                                | Simulator가 발신        |
+| `waitFor(emitted)`          | peer가 받은 메시지                                              | 같음                    |
+| `waitFor(received)`         | 공유 매체(Kafka·MQTT)면 관찰 가능, 아니면 실행 전 검사에서 오류 | Simulator가 받은 메시지 |
+| `fault`                     | peer 쪽에 적용                                                  | Simulator 쪽에 적용     |
 
 모드는 `Real`(전부 실제), `Simulation`(전부 가상), `Hybrid`(시스템별 선택)이다. 모드를 바꿔도 시나리오는 바뀌지 않는다.
 
@@ -164,22 +164,23 @@ Source ─▶ filter · route · transform · dedupe · window · throttle ─�
 
 ## 12. ADR
 
-| 번호 | 결정                                               | 이유와 대안                                                                                                                                           |
-| ---- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 001  | 엔진은 utilityProcess, 통신은 worker_threads       | Main에서 Worker를 띄우면 드라이버의 치명적 오류가 앱 전체를 끝낸다. 접속마다 프로세스를 띄우면 메모리가 크다                                          |
-| 002  | 접속 하나에 Worker 하나                            | 격리와 단순함을 택했다. 접속 수가 수십 개 수준인 시험 도구라 비용이 받아들일 만하다                                                                   |
-| 003  | `node:sqlite` + Drizzle(`sqlite-proxy`)            | native module 제거. Drizzle은 schema·migration·일반 조회에 쓰고, 대량 Trace는 prepared statement                                                      |
-| 004  | `@platformatic/kafka`                              | Phase 0 비교 결과                                                                                                                                     |
-| 005  | 배포물에 native module 없음                        | OS·arch마다 같은 코드                                                                                                                                 |
-| 006  | npm                                                | electron-builder 수집기 호환. dev-assistant 기본값(pnpm)과 다르다                                                                                     |
-| 007  | 시나리오를 그래프로 저장                           | 노드 편집기가 원본이라 목록↔그래프 변환이 필요 없다                                                                                                   |
-| 008  | Biome                                              | TypeScript 7에서 ESLint의 type 기반 규칙이 의존하는 JS API가 없다. 도구 하나로 lint·format                                                            |
-| 010  | 한글 전문은 `iconv-lite`의 CP949                   | Node의 `euc-kr` decoder는 KS X 1001의 2,350자만 다뤄 '뷁' 같은 글자를 잃는다. 이미 DB 드라이버가 쓰는 순수 JS라 새로 들어오는 코드가 없다             |
-| 011  | 정규식은 시간 제한 안에서 실행                     | 사용자가 쓴 패턴 하나가 엔진을 몇 분씩 멈출 수 있다. `node:vm`의 timeout으로 100ms에 끊는다                                                           |
-| 009  | 여러 run을 동시에, 실행마다 상관 ID로 구분         | 1.0.0은 한 번에 하나였다. 이제 연결은 나눠 쓰고, 메시지는 run과 Correlation ID로 가려 받는다. 설정이 다른 같은 채널은 거절한다                        |
-| 012  | 프로세스를 Engine·Runs·Data로 분리                 | 엔진 하나가 메모리 부족으로 죽어도 나머지가 산다. 한 단계 더 거쳐서 메시지 80,000건 시나리오가 약 20% 느려졌고, 격리와 맞바꿨다                       |
-| 013  | Workflow 상태는 단계 결과를 저장하고 다시 따라가기 | 외부 엔진이나 Redis 없이 SQLite만으로 이어 하기가 된다. 이벤트마다 저장하는 방식보다 단순하다                                                         |
-| 014  | 스트림마다 SQLite 파일 하나                        | 스트림끼리, 그리고 정의·이력과 쓰기 잠금을 나누지 않는다. 지우면 파일이 사라진다                                                                      |
-| 015  | at-least-once와 중복 제거                          | 외부 시스템을 묶는 exactly-once는 상대의 지원이 필요하다. 유실은 되돌릴 수 없고 중복은 걸러낼 수 있다                                                 |
-| 016  | MQTT 스트림은 QoS 1까지                            | client library가 QoS 2에서는 아무도 받기 전에 확인을 보내서, 그 순간 죽으면 Broker가 다시 보내지 않는다                                               |
-| 017  | `croner`, `read-excel-file`, `fflate` 추가         | cron 해석(시간대·서머타임), Excel 읽기, 수식 있는 Excel을 망가뜨리지 않기 위한 확인. 모두 순수 JS이고 MIT다. 직접 만들면 오류가 더 많은 부분만 골랐다 |
+| 번호 | 결정                                               | 이유와 대안                                                                                                                                                                                              |
+| ---- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 001  | 엔진은 utilityProcess, 통신은 worker_threads       | Main에서 Worker를 띄우면 드라이버의 치명적 오류가 앱 전체를 끝낸다. 접속마다 프로세스를 띄우면 메모리가 크다                                                                                             |
+| 002  | 접속 하나에 Worker 하나                            | 격리와 단순함을 택했다. 접속 수가 수십 개 수준인 시험 도구라 비용이 받아들일 만하다                                                                                                                      |
+| 003  | `node:sqlite` + Drizzle(`sqlite-proxy`)            | native module 제거. Drizzle은 schema·migration·일반 조회에 쓰고, 대량 Trace는 prepared statement                                                                                                         |
+| 004  | `@platformatic/kafka`                              | Phase 0 비교 결과                                                                                                                                                                                        |
+| 005  | 배포물에 native module 없음                        | OS·arch마다 같은 코드                                                                                                                                                                                    |
+| 006  | npm                                                | electron-builder 수집기 호환. dev-assistant 기본값(pnpm)과 다르다                                                                                                                                        |
+| 007  | 시나리오를 그래프로 저장                           | 노드 편집기가 원본이라 목록↔그래프 변환이 필요 없다                                                                                                                                                      |
+| 008  | Biome                                              | TypeScript 7에서 ESLint의 type 기반 규칙이 의존하는 JS API가 없다. 도구 하나로 lint·format                                                                                                               |
+| 010  | 한글 전문은 `iconv-lite`의 CP949                   | Node의 `euc-kr` decoder는 KS X 1001의 2,350자만 다뤄 '뷁' 같은 글자를 잃는다. 이미 DB 드라이버가 쓰는 순수 JS라 새로 들어오는 코드가 없다                                                                |
+| 011  | 정규식은 시간 제한 안에서 실행                     | 사용자가 쓴 패턴 하나가 엔진을 몇 분씩 멈출 수 있다. `node:vm`의 timeout으로 100ms에 끊는다                                                                                                              |
+| 009  | 여러 run을 동시에, 실행마다 상관 ID로 구분         | 1.0.0은 한 번에 하나였다. 이제 연결은 나눠 쓰고, 메시지는 run과 Correlation ID로 가려 받는다. 설정이 다른 같은 채널은 거절한다                                                                           |
+| 012  | 프로세스를 Engine·Runs·Data로 분리                 | 엔진 하나가 메모리 부족으로 죽어도 나머지가 산다. 한 단계 더 거쳐서 메시지 80,000건 시나리오가 약 20% 느려졌고, 격리와 맞바꿨다                                                                          |
+| 013  | Workflow 상태는 단계 결과를 저장하고 다시 따라가기 | 외부 엔진이나 Redis 없이 SQLite만으로 이어 하기가 된다. 이벤트마다 저장하는 방식보다 단순하다                                                                                                            |
+| 014  | 스트림마다 SQLite 파일 하나                        | 스트림끼리, 그리고 정의·이력과 쓰기 잠금을 나누지 않는다. 지우면 파일이 사라진다                                                                                                                         |
+| 015  | at-least-once와 중복 제거                          | 외부 시스템을 묶는 exactly-once는 상대의 지원이 필요하다. 유실은 되돌릴 수 없고 중복은 걸러낼 수 있다                                                                                                    |
+| 016  | MQTT 스트림은 QoS 1까지                            | client library가 QoS 2에서는 아무도 받기 전에 확인을 보내서, 그 순간 죽으면 Broker가 다시 보내지 않는다                                                                                                  |
+| 017  | `croner`, `read-excel-file`, `fflate` 추가         | cron 해석(시간대·서머타임), Excel 읽기, 수식 있는 Excel을 망가뜨리지 않기 위한 확인. 모두 순수 JS이고 MIT다. 직접 만들면 오류가 더 많은 부분만 골랐다                                                    |
+| 018  | FlowCraft의 데이터 폴더와 Broker 이름을 이어 씀    | 이름만 바꾸면 비밀번호의 암호화 키, Kafka consumer group의 위치, MQTT 세션을 잃고 그 사이 이벤트가 유실된다. 2.0.0에서 한 번이라도 돈 스트림은 Broker에 `flowcraft-`로 남고 새 스트림은 `inflow-`를 쓴다 |

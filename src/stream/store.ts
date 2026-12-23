@@ -122,6 +122,20 @@ export class StreamStore {
       .run(randomUUID());
     return this.position('installation')!;
   }
+  /**
+   * How this stream introduces itself to brokers. One that ran before the app was renamed keeps
+   * the old name: a new one would lose its place there, and events with it.
+   */
+  brokerName(): string {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO positions (partition, position)
+         SELECT 'broker-name', CASE WHEN EXISTS (SELECT 1 FROM positions WHERE partition = 'installation')
+           THEN 'flowcraft' ELSE 'inflow' END`,
+      )
+      .run();
+    return this.position('broker-name')!;
+  }
   position(partition: string): string | null {
     const row = this.db.prepare('SELECT position FROM positions WHERE partition = ?').get(partition);
     return (row as { position: string } | undefined)?.position ?? null;
