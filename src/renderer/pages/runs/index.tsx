@@ -527,7 +527,9 @@ function StepLine({ step: s, open, onToggle }: { step: StepRow; open: boolean; o
           className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')}
         />
         <RunBadge status={s.status} />
-        <span className="min-w-0 max-w-[50%] truncate font-medium">{s.label || t.node[s.kind]}</span>
+        <span className="min-w-0 max-w-[50%] truncate font-medium" title={s.label || t.node[s.kind]}>
+          {s.label || t.node[s.kind]}
+        </span>
         {s.iteration && <span className="shrink-0 font-mono text-muted-foreground text-xs">#{s.iteration}</span>}
         <span
           className={cn(
@@ -542,6 +544,7 @@ function StepLine({ step: s, open, onToggle }: { step: StepRow; open: boolean; o
       {open && (
         <div className="grid gap-3 border-t bg-background p-4">
           <div className="flex flex-wrap gap-x-5 text-muted-foreground text-xs">
+            <span className="font-medium text-foreground">{s.label || t.node[s.kind]}</span>
             <span>
               {t.runs.attempts} {s.attempts}
             </span>

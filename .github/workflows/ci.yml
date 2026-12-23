@@ -59,6 +59,12 @@ jobs:
       - run: npm run package:${{ matrix.target }} -- --publish never
         env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
       - run: node tools/self-check.mjs
+      # Without a window setup takes the language of Windows and passes it on to the app.
+      - if: matrix.target == 'win'
+        shell: pwsh
+        run: |
+          Start-Process -Wait (Get-Item dist/*-setup-x64.exe) -ArgumentList '/S', "/D=$env:RUNNER_TEMP\InFlow"
+          if ((Get-Content "$env:RUNNER_TEMP\InFlow\resources\first-language") -ne 'en') { exit 1 }
       - uses: actions/upload-artifact@v7
         with:
           name: inflow-${{ matrix.target }}

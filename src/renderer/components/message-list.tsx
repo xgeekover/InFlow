@@ -103,6 +103,8 @@ export function MessageDetail({ message: m }: { message: TraceRow }) {
           {m.operation} {m.address}
         </span>
         {m.correlationId && <span className="font-mono text-muted-foreground">{m.correlationId}</span>}
+        {m.status && <span className="font-mono">{m.status}</span>}
+        {m.durationMs > 0 && <span className="text-muted-foreground">{duration(m.durationMs)}</span>}
         <span className="text-muted-foreground">{size(m.size)}</span>
         {m.error && <span className="text-bad">{m.error}</span>}
       </div>

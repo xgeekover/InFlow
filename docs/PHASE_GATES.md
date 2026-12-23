@@ -2,6 +2,10 @@
 
 각 Phase는 요구사항 → 설계 → 구현 → 시험 → 정리 → Gate 순서로 진행한다. 실패하면 원인 분석 → 수정 → 재검증을 반복한다. 공통 Gate는 `typecheck`, `lint`, `test`, `build` 통과다. 증거는 [VERIFICATION](VERIFICATION.md)과 [PERFORMANCE](PERFORMANCE.md)에 있다.
 
+## InFlow 2.2.0
+
+모든 화면을 창 크기에 맞추고, 한국어와 영어 모두에서 확인하고, 처음 언어를 설치할 때 정하게 했다. Gate는 공통 Gate, 통합·화면 시험 전체, 두 언어와 창 크기 5개에서 모든 화면의 배치 시험, Wine에서 설치 파일의 언어 선택, 독립 리뷰다. 결과는 [VERIFICATION](VERIFICATION.md)에 있다.
+
 ## InFlow 2.1.0
 
 이름을 InFlow로 바꾸고 다크를 기본 테마로 했다. Gate는 공통 Gate, 통합·화면 시험 전체, FlowCraft 2.0.0 자료 이어 쓰기, Linux 패키지 자체 점검이다. 결과는 [VERIFICATION](VERIFICATION.md)에 있다.

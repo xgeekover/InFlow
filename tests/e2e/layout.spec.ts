@@ -1,12 +1,12 @@
 import { mkdirSync } from 'node:fs';
-import type { ElectronApplication, Page } from '@playwright/test';
+import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import en from '../../src/renderer/i18n/en.ts';
-import ko from '../../src/renderer/i18n/ko.ts';
+import ko, { type Locale } from '../../src/renderer/i18n/ko.ts';
 import { expect, launch, test } from './app.ts';
 
-/** The smallest window, a laptop, the first size, Full HD and a large desk monitor. */
+/** The smallest window (800x560 with its frame), a laptop, the first size, Full HD and a large desk monitor. */
 const SIZES = [
-  [800, 560],
+  [780, 515],
   [1100, 700],
   [1440, 900],
   [1920, 1080],
@@ -43,6 +43,9 @@ function faults(page: Page): Promise<string[]> {
       if (getComputedStyle(e).display === 'inline' || !e.textContent?.trim()) continue;
       if (e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1) found.add(`cut off: ${name(e)}`);
     }
+    // A name that is shortened still says something.
+    for (const e of all.filter((x) => x.matches('.truncate')))
+      if (e.scrollWidth > e.clientWidth + 1 && e.clientWidth < 40) found.add(`too short to read: ${name(e)}`);
     // Controls and headings never lie on top of each other or outside the box that holds them.
     const solid = all.filter(
       (e) => e.matches('button, input, textarea, label, h2, h3') && !e.closest('[data-testid=stations] button *'),
@@ -92,10 +95,33 @@ function faults(page: Page): Promise<string[]> {
   });
 }
 
+/** Korean on the page, also where only a pointer or a screen reader finds it. */
+const korean = (page: Page) =>
+  page.evaluate(() =>
+    [
+      document.body.textContent ?? '',
+      ...[...document.querySelectorAll('[title], [aria-label], input, textarea')].flatMap((e) => [
+        e.getAttribute('title') ?? '',
+        e.getAttribute('aria-label') ?? '',
+        e.getAttribute('placeholder') ?? '',
+        (e as HTMLInputElement).value ?? '',
+      ]),
+    ]
+      .join('\n')
+      .split('\n')
+      .filter((x) => /[가-힣]/.test(x)),
+  );
+
 const tab = (page: Page, n: number) => page.getByRole('tab').nth(n).click();
 const nav = (page: Page, to: string) => page.getByTestId(`nav-${to}`).click();
+/** The mark for unsaved work makes a header its widest. */
+const change = (page: Page, input: Locator) => input.pressSequentially('x').then(() => page.waitForTimeout(50));
+const save = async (page: Page, t: Locale) => {
+  await page.getByRole('button', { name: t.common.save, exact: true }).click();
+  await expect(page.getByText(t.common.unsaved, { exact: true })).toHaveCount(0);
+};
 /** Every page and every tab of it, with something in it. */
-const STOPS: [string, (page: Page) => Promise<unknown>][] = [
+const STOPS: [string, (page: Page) => Promise<unknown>, after?: (page: Page, t: Locale) => Promise<unknown>][] = [
   ['monitor', (p) => nav(p, 'monitor')],
   ['designer', (p) => nav(p, 'designer')],
   [
@@ -109,9 +135,11 @@ const STOPS: [string, (page: Page) => Promise<unknown>][] = [
   ],
   ['workflow', (p) => nav(p, 'workflow')],
   ['pipeline', (p) => nav(p, 'pipeline')],
+  ['pipeline-unsaved', (p) => change(p, p.getByTestId('flow-properties').getByRole('textbox').first()), save],
   ['lines', (p) => nav(p, 'lines')],
   ['lines-station', (p) => p.getByTestId('station').nth(4).click()],
   ['loads', (p) => nav(p, 'loads')],
+  ['loads-unsaved', (p) => change(p, p.getByTestId('page-body').getByRole('textbox').first()), save],
   ['runs', (p) => nav(p, 'runs')],
   ['runs-steps', (p) => tab(p, 1)],
   ['runs-flow', (p) => tab(p, 2)],
@@ -128,10 +156,15 @@ const STOPS: [string, (page: Page) => Promise<unknown>][] = [
 ];
 
 async function resize(app: ElectronApplication, page: Page, [w, h]: readonly [number, number]) {
-  await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]!.setContentSize(...size), [w, h] as [
-    number,
-    number,
-  ]);
+  await app.evaluate(
+    ({ BrowserWindow }, size) => {
+      const window = BrowserWindow.getAllWindows()[0]!;
+      // There is no frame here, so the smallest content is a little less than the smallest window.
+      window.setMinimumSize(700, 500);
+      window.setContentSize(...size);
+    },
+    [w, h] as [number, number],
+  );
   // Some window managers give a pixel less.
   await expect
     .poll(() => page.evaluate((x) => Math.max(Math.abs(innerWidth - x[0]!), Math.abs(innerHeight - x[1]!)), [w, h]))
@@ -160,16 +193,17 @@ for (const lang of ['ko', 'en'] as const)
     const report: string[] = [];
     for (const size of SIZES) {
       await resize(app, page, size);
-      for (const [stop, open] of STOPS) {
+      for (const [stop, open, after] of STOPS) {
         await open(page);
         await page.waitForTimeout(150);
         for (const f of await faults(page)) report.push(`${size.join('x')} ${stop}: ${f}`);
-        const left = lang === 'en' ? (await page.locator('body').innerText()).match(/.*[가-힣].*/g) : null;
-        if (left) report.push(`${stop} is not all English: ${left.slice(0, 3).join(' | ')}`);
+        const left = lang === 'en' ? await korean(page) : [];
+        if (left.length > 0) report.push(`${stop} is not all English: ${left.slice(0, 3).join(' | ')}`);
         if (SHOTS) {
           mkdirSync(`${SHOTS}/${lang}`, { recursive: true });
           await page.screenshot({ path: `${SHOTS}/${lang}/${size[0]}-${stop}.png` });
         }
+        await after?.(page, t);
       }
     }
     await app.close();

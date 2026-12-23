@@ -184,3 +184,5 @@ Source ─▶ filter · route · transform · dedupe · window · throttle ─�
 | 016  | MQTT 스트림은 QoS 1까지                            | client library가 QoS 2에서는 아무도 받기 전에 확인을 보내서, 그 순간 죽으면 Broker가 다시 보내지 않는다                                                                                                  |
 | 017  | `croner`, `read-excel-file`, `fflate` 추가         | cron 해석(시간대·서머타임), Excel 읽기, 수식 있는 Excel을 망가뜨리지 않기 위한 확인. 모두 순수 JS이고 MIT다. 직접 만들면 오류가 더 많은 부분만 골랐다                                                    |
 | 018  | FlowCraft의 데이터 폴더와 Broker 이름을 이어 씀    | 이름만 바꾸면 비밀번호의 암호화 키, Kafka consumer group의 위치, MQTT 세션을 잃고 그 사이 이벤트가 유실된다. 2.0.0에서 한 번이라도 돈 스트림은 Broker에 `flowcraft-`로 남고 새 스트림은 `inflow-`를 쓴다 |
+| 019  | 화면은 창이 아니라 자기 영역의 폭을 보고 배치 | 메뉴와 목록이 차지하는 폭이 화면마다 달라 창의 폭으로는 판단할 수 없다. 공용 부품(`PageBody`, `Columns`, `FIELDS`, `Charts`)이 남는 폭 없이 채우고, 배치 시험이 두 언어와 창 크기 5개에서 잘림·겹침·빈 폭을 찾는다 |
+| 020  | 처음 언어는 설치 프로그램이 파일로 전달       | 설치 프로그램은 앱의 DB를 만들 수 없다. `resources/first-language`를 앱이 새 자료를 만들 때 한 번만 읽고, 없으면 OS의 언어를 쓴다. 이미 있는 자료의 언어는 바꾸지 않는다 |

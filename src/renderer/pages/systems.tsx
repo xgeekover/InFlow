@@ -264,7 +264,10 @@ function SystemForm({
         </Columns>
         {channels.length > 0 && (
           <Section panel title={t.systems.live}>
-            <Live channelIds={channels.map((c) => c.id)} />
+            <Live
+              channelIds={channels.map((c) => c.id)}
+              nameOf={(id) => channels.find((c) => c.id === id)?.name ?? '?'}
+            />
           </Section>
         )}
       </PageBody>
@@ -894,7 +897,7 @@ function BehaviorForm({
   );
 }
 
-function Live({ channelIds }: { channelIds: string[] }) {
+function Live({ channelIds, nameOf }: { channelIds: string[]; nameOf?: (channelId: string) => string }) {
   const { t } = useLocale();
   const { data = [] } = useQuery({
     queryKey: ['live'],
@@ -905,6 +908,6 @@ function Live({ channelIds }: { channelIds: string[] }) {
   return mine.length === 0 ? (
     <p className="text-muted-foreground">{t.systems.liveEmpty}</p>
   ) : (
-    <MessageList messages={mine.map((m, i) => ({ ...m, seq: mine.length - i }))} />
+    <MessageList messages={mine.map((m, i) => ({ ...m, seq: mine.length - i }))} nameOf={nameOf} />
   );
 }

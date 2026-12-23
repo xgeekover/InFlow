@@ -34,9 +34,8 @@ nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
-  # Setup asks for the language once. The app starts in it the first time.
+  # Setup asks which of them to use. The app starts in the same one the first time.
   installerLanguages: [en_US, ko_KR]
-  displayLanguageSelector: true
   include: build/installer.nsh
   artifactName: ${name}-${version}-setup-${arch}.${ext}
 portable:

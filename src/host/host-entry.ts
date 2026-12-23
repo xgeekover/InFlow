@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { MANIFESTS, peerConfig } from '../adapters/registry.ts';
 import { databaseFile } from '../shared/data-files.ts';
 import { type EventName, type Events, Language, type ProcessView } from '../shared/ipc.ts';
@@ -19,12 +20,19 @@ const database = databaseFile(dataDir);
 const port = process.parentPort;
 
 let notAdopted = '';
-let isNew = !existsSync(database);
+// Lies there until the first language is saved, so a first start that is cut short is still the first.
+const firstStart = join(dataDir, 'first-start');
+let isNew = !existsSync(database) || existsSync(firstStart);
 try {
   if (oldDatabase && adoptOldDatabase(database, oldDatabase)) isNew = false;
 } catch (e) {
   // The app is of use without it, and the old file is still there.
   notAdopted = (e as Error).message;
+  isNew = false;
+}
+if (isNew) {
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(firstStart, '');
 }
 const { storage, stop } = startStorage(database, (reason) => {
   // Nothing can be saved any more, so Main restarts this process.
@@ -85,5 +93,6 @@ port.on('message', (e) => {
   } else rpc.receive(e.data);
 });
 await plane.start();
+rmSync(firstStart, { force: true });
 rpc.emit('ready', null);
 if (notAdopted) rpc.emit('oldDataLeft', notAdopted);
