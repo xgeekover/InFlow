@@ -408,7 +408,11 @@ describe('inbox', () => {
       const { source, store, events } = inbox({ overflow: 'block' }, { inboxSize: 100 }, {}, { name, config });
       await source.open();
       let read = 0;
-      while (!events.some((e) => e.startsWith('lost'))) read += (await source.read(50, 5)).length;
+      // Leaves the last ones unread, so that the connection always ends before the reader does.
+      while (!events.some((e) => e.startsWith('lost'))) {
+        if (read < lines.length - 100) read += (await source.read(50, 5)).length;
+        else await wait(5);
+      }
       expect(read).toBeLessThan(lines.length);
       // What the pipeline does when a connection is lost.
       await source.close();
