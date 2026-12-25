@@ -16,6 +16,7 @@ import {
   type OperationResult,
   type ProtocolAdapter,
 } from '../core/port.ts';
+import { reasonOf } from '../core/reason.ts';
 import { renderPayload, renderRecord, renderText, type Scope } from '../core/template.ts';
 import type { Channel, FaultSpec, Mapping, MessageSchema, RuleAction, Side, TraceMessage } from '../shared/model.ts';
 import { untilAborted } from './abort.ts';
@@ -42,6 +43,8 @@ export interface EndpointSpec {
   dataDir: string;
   /** Set when the protocol comes from a plugin. */
   plugin?: PluginRef;
+  /** Opened to find out whether the other side is there. */
+  probe?: boolean;
 }
 
 const now = () => performance.timeOrigin + performance.now();
@@ -131,8 +134,8 @@ export class EndpointRuntime implements EndpointHandle {
       await this.connect();
     } catch (e) {
       this.wanted = false;
-      this.setState('closed', (e as Error).message);
-      throw new Error(this.masker.text((e as Error).message || String(e)));
+      this.setState('closed', reasonOf(e));
+      throw new Error(this.masker.text(reasonOf(e)));
     }
     if (this.side === 'system') this.startGenerators();
   }
@@ -155,7 +158,7 @@ export class EndpointRuntime implements EndpointHandle {
     this.endpoint = current;
     try {
       const limit = Number(spec.config.connectTimeoutMs ?? 5000) + OPEN_GRACE;
-      const opening = current.open();
+      const opening = spec.probe ? current.open().then(() => current.probe?.()) : current.open();
       opening.catch(() => {});
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([
@@ -343,7 +346,7 @@ export class EndpointRuntime implements EndpointHandle {
         if (answered) throw e;
         out.durationMs = now() - started;
         out.status = failed;
-        out.error = this.masker.text((e as Error)?.message || String(e));
+        out.error = this.masker.text(reasonOf(e));
         this.flushTrace(out);
         throw new Error(out.error);
       }

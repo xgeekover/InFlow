@@ -132,6 +132,11 @@ export type BatchResult = (OperationResult | Error)[];
 
 export interface Endpoint {
   open(): Promise<void>;
+  /**
+   * Asks the other side for a sign of life, where `open` does not talk to it. Called after `open`
+   * and only when the user tests the connection. Must not change anything over there.
+   */
+  probe?(): Promise<void>;
   close(): Promise<void>;
   execute(op: Operation, signal: AbortSignal): Promise<OperationResult>;
   /** Many operations in one go. Throws when the connection is the problem and not one of them. */

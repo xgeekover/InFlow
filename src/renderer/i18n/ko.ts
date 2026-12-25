@@ -815,7 +815,7 @@ const ko = {
     seconds: '시간(초)',
     rate: '끝날 때 속도(초당)',
     workers: 'Worker 수',
-    connections: 'Worker마다 접속 수',
+    connections: '전체 접속 수',
     batchSize: '한 번에 보낼 개수',
     maxInFlight: '동시에 기다릴 최대 수',
     payloadHint: '{{seq}}는 순번, {{sentAt}}은 보낸 시각입니다. 끝에서 유실과 시간을 재려면 그대로 전달되어야 합니다.',

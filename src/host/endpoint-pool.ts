@@ -39,6 +39,8 @@ export interface LeaseRequest {
   lingerMs?: number;
   /** Gives up waiting for the connection. It is closed when nobody else waits for it. */
   signal?: AbortSignal;
+  /** Fails when the other side does not answer, also for a protocol that connects only when it is used. */
+  probe?: boolean;
 }
 export interface Lease {
   readonly handle: EndpointHandle;
@@ -150,7 +152,7 @@ export class EndpointPool {
       throw new AppError('connectFailed', `${channel.name}: ${(e as Error).message}`);
     });
     if (entry.abandoned) throw new Error('The connection is closed');
-    entry.handle = this.deps.create(spec, {
+    entry.handle = this.deps.create(request.probe ? { ...spec, probe: true } : spec, {
       trace: (messages) => {
         if (entry.listeners.size === 0) this.deps.onTrace(messages);
         else for (const l of entry.listeners) l(messages);

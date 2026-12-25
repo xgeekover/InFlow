@@ -1,3 +1,4 @@
+import net from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { createCodec } from '../../src/core/codec.ts';
 import { evaluateCondition } from '../../src/core/condition.ts';
@@ -6,6 +7,7 @@ import { globMatch } from '../../src/core/glob.ts';
 import { applyMapping } from '../../src/core/mapping.ts';
 import { getPath, setPath } from '../../src/core/path.ts';
 import { normalizeConfig } from '../../src/core/port.ts';
+import { reasonOf } from '../../src/core/reason.ts';
 import { decodeWithSchema, encodeWithSchema, validateMessage } from '../../src/core/schema.ts';
 import { checkIntegrity, percentile } from '../../src/core/stats.ts';
 import { formatDate, renderJson, renderPayload, renderText, renderValue } from '../../src/core/template.ts';
@@ -227,5 +229,26 @@ describe('config', () => {
     expect(normalizeConfig(fields, { port: '5' })).toEqual({ config: { port: 5, mode: 'a' }, problems: [] });
     expect(normalizeConfig(fields, { port: 11, mode: 'z' }).problems).toHaveLength(2);
     expect(normalizeConfig(fields, {}).problems).toEqual(['Port is required']);
+  });
+});
+
+describe('reason of an error', () => {
+  it('says why a name with several addresses cannot be reached', async () => {
+    const both = [
+      { address: '127.0.0.1', family: 4 },
+      { address: '127.0.0.2', family: 4 },
+    ];
+    const lookup = (_: string, __: unknown, done: (e: null, a: typeof both) => void) => done(null, both);
+    const socket = net.connect({ host: 'two.test', port: 1, autoSelectFamily: true, lookup: lookup as never });
+    const e = await new Promise<Error>((r) => socket.once('error', r));
+    // What Node says by itself.
+    expect(e.message).toBe('');
+    expect(reasonOf(e)).toMatch(/^connect ECONNREFUSED 127\.0\.0\.1:1; connect ECONNREFUSED 127\.0\.0\.2:1$/);
+  });
+  it('takes the text there is', () => {
+    expect(reasonOf(new Error('no'))).toBe('no');
+    expect(reasonOf(new AggregateError([], ''))).toBe('AggregateError');
+    expect(reasonOf('text')).toBe('text');
+    expect(reasonOf(undefined)).toBe('undefined');
   });
 });

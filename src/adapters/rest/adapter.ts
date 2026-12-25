@@ -12,6 +12,9 @@ import { tlsOptions } from '../fields.ts';
 import { restManifest } from './manifest.ts';
 
 const MAX_BODY = 64 * 1024 * 1024;
+const PROBE_MS = 5000;
+/** What a proxy says when the server behind it is not there. */
+const NOBODY_BEHIND = [502, 503, 504];
 
 function flatten(headers: Record<string, string | string[] | undefined>): Record<string, string> {
   return Object.fromEntries(
@@ -51,6 +54,20 @@ class RestClient implements Endpoint {
       headersTimeout: 0,
       bodyTimeout: 0,
     });
+  }
+  /** HEAD changes nothing, and any answer to it, also 401 or 404, shows that the server is there. */
+  async probe() {
+    const signal = AbortSignal.timeout(PROBE_MS);
+    const { statusCode, body } = await request(String(this.config.baseUrl), {
+      method: 'HEAD',
+      headers: this.authorization(),
+      dispatcher: this.agent!,
+      signal,
+    }).catch((e) => {
+      throw signal.aborted ? new Error(`Timed out: no answer within ${PROBE_MS / 1000} s`) : e;
+    });
+    await body.dump();
+    if (NOBODY_BEHIND.includes(statusCode)) throw new Error(`The server answered HTTP ${statusCode}`);
   }
   async close() {
     const agent = this.agent;
