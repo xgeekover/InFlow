@@ -405,11 +405,14 @@ export class ControlPlane {
       const simulated = binding === 'virtual' && this.ctx.manifest(channel.protocol).simulator !== 'none';
       const running = this.pool.list().some((e) => e.channelId === channel.id && e.side === 'system');
       const held: Lease[] = [];
-      const open = async (side: 'system' | 'peer') =>
-        held.push(await this.pool.acquire({ channel: probe, binding, side, defs, variables, scope: 'test' }));
+      const open = async (side: 'system' | 'peer', probed: boolean) =>
+        held.push(
+          await this.pool.acquire({ channel: probe, binding, side, defs, variables, scope: 'test', probe: probed }),
+        );
       try {
-        if (simulated && !running) await open('system');
-        await open('peer');
+        if (simulated && !running) await open('system', false);
+        // A simulated system is known to be there, and a question would set off its rules.
+        await open('peer', !simulated);
         return { ok: true, message: '', durationMs: performance.now() - t0 };
       } catch (e) {
         return { ok: false, message: (e as Error).message, durationMs: performance.now() - t0 };

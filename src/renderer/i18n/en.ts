@@ -816,7 +816,7 @@ const en: Locale = {
     seconds: 'Duration (s)',
     rate: 'Rate at the end (per second)',
     workers: 'Workers',
-    connections: 'Connections per worker',
+    connections: 'Connections in total',
     batchSize: 'Messages per batch',
     maxInFlight: 'Unanswered at most',
     payloadHint:

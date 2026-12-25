@@ -57,6 +57,11 @@ export interface Context {
 export interface Endpoint {
   /** Resolves when it is ready for use. */
   open(): Promise<void>;
+  /**
+   * Only for a protocol whose `open` does not talk to the other side: throws when nobody answers.
+   * Called after `open` when the user tests the connection. Must not change anything over there.
+   */
+  probe?(): Promise<void>;
   /** Ends everything that was opened, also when `open` has failed half way. */
   close(): Promise<void>;
   /** Throws when it did not work. `signal` ends it early. */

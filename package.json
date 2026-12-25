@@ -1,7 +1,7 @@
 {
   "name": "inloop",
   "productName": "InLoop",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "desktopName": "inloop.desktop",
   "description": "Industrial workflow automation, event streaming and end-to-end testing on one offline desktop",
   "homepage": "https://github.com/xgeekover/InFlow",

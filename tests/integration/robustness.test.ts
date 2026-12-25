@@ -5,6 +5,8 @@ import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
+import { MANIFESTS } from '../../src/adapters/registry.ts';
+import { Channel, type ConfigRecord } from '../../src/shared/model.ts';
 import { behavior, rule } from '../helpers/bench.ts';
 import { startControlPlane } from '../helpers/control-plane.ts';
 import { chain } from '../helpers/graph.ts';
@@ -183,6 +185,82 @@ describe('MariaDB', () => {
     expect(performance.now() - t0).toBeLessThan(3000);
     const again = await e.execute(request('query', { address: 'SELECT 1 AS one' }), within());
     expect(again.payload).toMatchObject({ rows: [{ one: 1 }] });
+  });
+});
+
+describe('testing a connection', () => {
+  const channel = (protocol: string, extra: Partial<Channel>) =>
+    Channel.parse({ id: `t-${protocol}`, systemId: 's', name: protocol, protocol, ...extra });
+  const test = (c: Channel, binding: 'real' | 'virtual' = 'real') =>
+    w!.invoke('channel.test', { channel: c, binding, environmentId: null });
+
+  it('fails for every protocol when nobody is there', async () => {
+    w = await startControlPlane();
+    const port = freePort();
+    const login = { host: '127.0.0.1', port, database: 'd', user: 'u' };
+    const nobody: Record<string, ConfigRecord> = {
+      rest: { baseUrl: `http://localhost:${port}/api` },
+      tcp: { host: '127.0.0.1', port },
+      websocket: { url: `ws://127.0.0.1:${port}` },
+      mqtt: { url: `mqtt://127.0.0.1:${port}` },
+      opcua: { url: `opc.tcp://127.0.0.1:${port}` },
+      kafka: { brokers: `127.0.0.1:${port}` },
+      postgresql: login,
+      mariadb: login,
+      mssql: login,
+      oracle: { ...login, service: 'x' },
+    };
+    expect(Object.keys(nobody).sort()).toEqual(MANIFESTS.map((m) => m.protocol).sort());
+    await Promise.all(
+      Object.entries(nobody).map(async ([protocol, realConfig]) => {
+        const r = await test(channel(protocol, { realConfig: { ...realConfig, connectTimeoutMs: 3000 } }));
+        expect(r, protocol).toMatchObject({ ok: false });
+        // Says why, and not only that something went wrong.
+        expect(r.message, protocol).toMatch(new RegExp(`^${protocol}: .*(refused|connect|timed? ?out|NJS-)`, 'is'));
+      }),
+    );
+  });
+  it('asks a REST server without changing anything, and takes any answer for a sign of life', async () => {
+    w = await startControlPlane();
+    let status = 200;
+    const seen: string[] = [];
+    const server = createServer((req, res) => {
+      seen.push(`${req.method} ${req.url} ${req.headers.authorization}`);
+      if (status > 0) res.writeHead(status).end();
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as { port: number };
+    const c = channel('rest', {
+      realConfig: { baseUrl: `http://127.0.0.1:${port}/api`, auth: 'bearer', secret: 'token' },
+    });
+    try {
+      for (status of [200, 302, 401, 404, 405, 500]) expect(await test(c), `${status}`).toMatchObject({ ok: true });
+      expect(new Set(seen)).toEqual(new Set(['HEAD /api Bearer token']));
+      status = 503;
+      expect(await test(c)).toMatchObject({ ok: false, message: 'rest: The server answered HTTP 503' });
+      // One that takes the call and never says a word.
+      status = 0;
+      const silent = await test(c);
+      expect(silent).toMatchObject({ ok: false, message: 'rest: Timed out: no answer within 5 s' });
+      expect(silent.durationMs).toBeLessThan(8000);
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+  });
+  it('does not set off the rules of a simulated system', async () => {
+    w = await startControlPlane();
+    const c = channel('rest', {
+      virtualConfig: { port: freePort() },
+      ...behavior(rule('', [{ type: 'reply', payload: '{}' }])),
+    });
+    expect(await test(c, 'virtual')).toMatchObject({ ok: true });
+    await w.save('systems', { id: 's', name: 's', role: 'MES' });
+    await w.save('channels', c);
+    await w.invoke('simulator.start', { channelId: c.id, environmentId: null });
+    expect(await test(c, 'virtual')).toMatchObject({ ok: true });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await w.invoke('trace.live', null)).toEqual([]);
   });
 });
 

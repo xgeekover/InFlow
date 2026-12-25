@@ -2,6 +2,10 @@
 
 각 Phase는 요구사항 → 설계 → 구현 → 시험 → 정리 → Gate 순서로 진행한다. 실패하면 원인 분석 → 수정 → 재검증을 반복한다. 공통 Gate는 `typecheck`, `lint`, `test`, `build` 통과다. 증거는 [VERIFICATION](VERIFICATION.md)과 [PERFORMANCE](PERFORMANCE.md)에 있다.
 
+## InLoop 2.4.1
+
+REST 채널의 연결 확인이 서버의 응답까지 보게 하고, 부하 시험의 접속 수 이름표를 실제 뜻대로 고쳤다. Gate는 공통 Gate, 통합·화면 시험, 모든 프로토콜에서 서버가 없을 때 연결 확인이 실패하는지, GitHub Actions의 Windows·macOS·Linux 패키지 자체 점검이다.
+
 ## InLoop 2.4.0
 
 현황에 에러 탭을 넣어, 함께 실행 중인 시나리오·업무 흐름·스트림·가상 라인·부하 시험의 에러를 한 화면에서 본다. Gate는 공통 Gate, 통합·화면 시험 전체, 두 언어와 창 크기 5개의 배치 시험, 독립 리뷰, GitHub Actions의 Windows·macOS·Linux 패키지 자체 점검이다. 결과는 [VERIFICATION](VERIFICATION.md)에 있다.

@@ -22,6 +22,7 @@ interface Plan {
 
 const LOGIN = { host: '127.0.0.1', port: 1, user: 'x', database: 'x' };
 const NOBODY = {
+  rest: { baseUrl: 'http://localhost:1' },
   mqtt: { url: 'mqtt://127.0.0.1:1' },
   kafka: { brokers: '127.0.0.1:1' },
   postgresql: LOGIN,

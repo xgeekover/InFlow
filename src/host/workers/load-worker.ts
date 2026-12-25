@@ -3,6 +3,7 @@ import { createCodec } from '../../core/codec.ts';
 import { attachCorrelation } from '../../core/correlation.ts';
 import { Histogram } from '../../core/histogram.ts';
 import { type Config, carriesHeaders, type Endpoint, type Inbound, type Operation } from '../../core/port.ts';
+import { reasonOf } from '../../core/reason.ts';
 import { Tally } from '../../core/tally.ts';
 import { renderPayload, renderRecord, renderText, renderValue, toText } from '../../core/template.ts';
 import { within } from '../../engine/abort.ts';
@@ -45,7 +46,7 @@ function sender(part: Extract<LoadPart, { role: 'send' }>, port: Port) {
   const failed = (e: unknown, n: number) => {
     counters.failed += n;
     // Cut only where passwords are hidden first, except for what is too long in any case.
-    const text = ((e as Error)?.message || String(e)).slice(0, 2000);
+    const text = reasonOf(e).slice(0, 2000);
     if (errors.has(text) || errors.size < 20) errors.set(text, (errors.get(text) ?? 0) + n);
     // A lost connection counts as no message, but it is one error.
     fresh.add(text, '', Math.max(1, n));
